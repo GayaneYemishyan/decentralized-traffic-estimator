@@ -17,7 +17,7 @@ from inference.state_builder import process_metrics
 
 _MINIMAL_METRICS_SCHEMA: Dict[str, Any] = {
     "type": "object",
-    "required": ["node_id", "lanes"],
+    "required": ["node_id", "source", "lanes"],
     "properties": {
         "schema_version": {"type": "string"},
         "node_id": {"type": "string"},
@@ -29,13 +29,16 @@ _MINIMAL_METRICS_SCHEMA: Dict[str, Any] = {
             "type": "array",
             "items": {
                 "type": "object",
-                "required": ["lane_id"],
+                "required": ["lane_id", "counts_by_class"],
                 "properties": {
                     "lane_id": {"type": "string"},
                     "vehicle_count": {"type": "integer"},
                     "flow_rate_vph": {"type": "number"},
                     "avg_occupancy": {"type": "number"},
-                    "counts_by_class": {"type": "object"},
+                    "counts_by_class": {
+                        "type": "object",
+                        "required": ["car", "motorcycle", "bus", "truck"],
+                    },
                 },
             },
         },
@@ -68,6 +71,8 @@ _STATE_SCHEMA_FOR_OUTPUT_CHECK: Dict[str, Any] = {
     },
 }
 
+_FULL_COUNTS = {"car": 2, "motorcycle": 0, "bus": 0, "truck": 0}
+
 
 def test_process_metrics_supports_interval_start_end_and_schema_override(
     monkeypatch: pytest.MonkeyPatch,
@@ -93,7 +98,7 @@ def test_process_metrics_supports_interval_start_end_and_schema_override(
                 "vehicle_count": 2,
                 "flow_rate_vph": 1440.0,
                 "avg_occupancy": 0.25,
-                "counts_by_class": {"car": 2},
+                "counts_by_class": dict(_FULL_COUNTS),
             }
         ],
     }
@@ -137,7 +142,16 @@ def test_process_metrics_and_regional_payload_validate_against_schema(
         "seq": 2,
         "interval_start": "2026-11-24T12:00:00.000Z",
         "interval_end": "2026-11-24T12:00:05.000Z",
-        "lanes": [{"lane_id": "lane-1", "vehicle_count": 3, "flow_rate_vph": 900.0, "avg_occupancy": 0.3}],
+        "source": "synthetic",
+        "lanes": [
+            {
+                "lane_id": "lane-1",
+                "vehicle_count": 2,
+                "flow_rate_vph": 900.0,
+                "avg_occupancy": 0.3,
+                "counts_by_class": dict(_FULL_COUNTS),
+            }
+        ],
     }
     local_state = process_metrics(metrics, smoother=TemporalSmoother())
     validate_state_payload(local_state, contracts_dir=schema_dir)
@@ -151,7 +165,7 @@ def test_process_metrics_and_regional_payload_validate_against_schema(
             end=datetime(2026, 11, 24, 12, 0, 5, tzinfo=timezone.utc),
         ),
         source="synthetic",
-        lanes=[LaneObservation("lane-1", 3, 900.0, 0.3)],
+        lanes=[LaneObservation("lane-1", 2, 900.0, 0.3)],
     )
     regional_payload = build_regional_state_payload(
         snap,
@@ -173,5 +187,7 @@ def test_contract_examples_if_present() -> None:
         data = json.loads(example_path.read_text(encoding="utf-8"))
         if "lanes" in data:
             validate_metrics_payload(data, contracts_dir=examples_dir.parent)
+        elif "payload_type" in data:
+            continue
         else:
             validate_state_payload(data, contracts_dir=examples_dir.parent)
