@@ -1,5 +1,8 @@
 import sys
+from datetime import datetime, timedelta, timezone
+from cv_module.metrics_output import build_metrics_payload, emit_metrics
 from cv_module.config import load_config, to_pixel_point
+
 def replay_video(video_path, loop=False, target_fps=None):
     import cv2
     video = cv2.VideoCapture(video_path)
@@ -57,18 +60,19 @@ def analyze_video(
     device="cpu",
     image_size=960,
     show=False,
-    config_path=None
+    config_path=None,
+    node_id="node-a"
 ):
+
     import cv2
     import time
-    import json
     from math import isfinite
 
     from cv_module.detector import VehicleDetector
     from cv_module.counter import CountingLine, LineCounter
     from cv_module.traffic_metrics import (
         TrafficMetrics,
-        calculate_occupancy, 
+        calculate_occupancy,
         create_roi_mask
     )
 
@@ -87,9 +91,13 @@ def analyze_video(
     total_crossings = 0
     interval_start = 0.0
     start_time = None
+    seq = 0
+    dropped_frames = 0
+    consecutive_failures = 0
 
     try:
         fps = video.get(cv2.CAP_PROP_FPS)
+        total_frames = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
         width = int(video.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
@@ -151,24 +159,60 @@ def analyze_video(
         metrics = TrafficMetrics(line.line_id)
 
         start_time = time.perf_counter()
+        timestamp_origin = datetime.now(timezone.utc)
 
         while True:
             success, frame = video.read()
 
-            if not success:
-                break
+            if not success or frame is None:
+                current_frame = frame_count + dropped_frames
 
-            frame_time = frame_count / fps
+                if total_frames <= 0 or current_frame >= total_frames:
+                    break
+
+                dropped_frames += 1
+                consecutive_failures += 1
+
+                next_frame = current_frame + 1
+
+                if next_frame >= total_frames:
+                    break
+
+                if consecutive_failures >= 5:
+                    print(
+                        "Too many consecutive frame failures",
+                        file=sys.stderr
+                    )
+                    break
+
+                if not video.set(cv2.CAP_PROP_POS_FRAMES, next_frame):
+                    break
+
+                continue
+
+            consecutive_failures = 0
+
+            frame_time = (frame_count + dropped_frames) / fps
 
             while frame_time >= interval_start + interval:
                 snapshot = metrics.snapshot(interval)
 
-                print(
-                    f"CV-2 metrics: {json.dumps(snapshot)}",
-                    file=sys.stderr,
-                    flush=True
+                payload = build_metrics_payload(
+                    node_id=node_id,
+                    seq=seq,
+                    interval_start=timestamp_origin + timedelta(
+                        seconds=interval_start
+                    ),
+                    interval_end=timestamp_origin + timedelta(
+                        seconds=interval_start + interval
+                    ),
+                    source="replay",
+                    lanes=[snapshot]
                 )
 
+                emit_metrics(payload)
+
+                seq += 1
                 metrics.reset()
                 interval_start += interval
 
@@ -246,17 +290,49 @@ def analyze_video(
                 if cv2.waitKey(1) & 0xFF == ord("q"):
                     break
 
-        video_elapsed = frame_count / fps
+        video_elapsed = (frame_count + dropped_frames) / fps
+
+        while video_elapsed >= interval_start + interval:
+            snapshot = metrics.snapshot(interval)
+
+            payload = build_metrics_payload(
+                node_id=node_id,
+                seq=seq,
+                interval_start=timestamp_origin + timedelta(
+                    seconds=interval_start
+                ),
+                interval_end=timestamp_origin + timedelta(
+                    seconds=interval_start + interval
+                ),
+                source="replay",
+                lanes=[snapshot]
+            )
+
+            emit_metrics(payload)
+
+            seq += 1
+            metrics.reset()
+            interval_start += interval
+
         remaining = video_elapsed - interval_start
 
-        if remaining > 0 and metrics.frame_count > 0:
+        if remaining > 0:
             snapshot = metrics.snapshot(remaining)
 
-            print(
-                f"CV-2 metrics: {json.dumps(snapshot)}",
-                file=sys.stderr,
-                flush=True
+            payload = build_metrics_payload(
+                node_id=node_id,
+                seq=seq,
+                interval_start=timestamp_origin + timedelta(
+                    seconds=interval_start
+                ),
+                interval_end=timestamp_origin + timedelta(
+                    seconds=video_elapsed
+                ),
+                source="replay",
+                lanes=[snapshot]
             )
+
+            emit_metrics(payload)
 
     finally:
         video.release()
@@ -269,6 +345,11 @@ def analyze_video(
 
     print(
         f"Processed frames: {frame_count}",
+        file=sys.stderr
+    )
+
+    print(
+        f"Dropped frames: {dropped_frames}",
         file=sys.stderr
     )
 
@@ -293,4 +374,3 @@ def analyze_video(
         "video_fps": fps,
         "processing_fps": processing_fps
     }
-
