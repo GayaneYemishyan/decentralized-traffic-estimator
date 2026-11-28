@@ -23,7 +23,11 @@ from inference.rules import (
     evaluate_snapshot,
     score_lane,
 )
-from inference.schema_validator import validate_metrics_payload
+from inference.schema_validator import (
+    SchemaValidationError,
+    validate_metrics_payload,
+    validate_state_payload,
+)
 from inference.smoother import TemporalSmoother
 from inference.state_builder import (
     build_state_payload,
@@ -40,6 +44,7 @@ __all__ = [
     "PeerStateObservation",
     "RuleConfig",
     "RuleEvaluation",
+    "SchemaValidationError",
     "Scope",
     "SpatialCell",
     "TemporalSmoother",
@@ -56,4 +61,5 @@ __all__ = [
     "score_lane",
     "snapshot_from_metrics_dict",
     "validate_metrics_payload",
+    "validate_state_payload",
 ]

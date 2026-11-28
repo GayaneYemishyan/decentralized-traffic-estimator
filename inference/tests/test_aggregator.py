@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
-
-import pytest
+import logging
 
 from inference.aggregator import (
     PeerStateObservation,
@@ -153,7 +152,7 @@ def test_deduplicates_keeping_highest_seq():
     assert result.evaluation.congestion_score < 0.50
 
 
-def test_aggregator_rejects_nan_score():
+def test_aggregator_skips_and_logs_nan_score(caplog):
     local_eval = RuleEvaluation(
         congestion_score=0.50,
         confidence=0.80,
@@ -161,7 +160,66 @@ def test_aggregator_rejects_nan_score():
     )
     peers = [
         PeerStateObservation(peer_id="peer-1", congestion_score=float("nan"), confidence=0.80),
+        PeerStateObservation(peer_id="peer-2", congestion_score=0.50, confidence=0.80),
     ]
 
-    with pytest.raises(ValueError):
-        aggregate_peer_states(local_eval, peers, local_node_id="node-local")
+    with caplog.at_level(logging.WARNING, logger="inference.aggregator"):
+        result = aggregate_peer_states(local_eval, peers, local_node_id="node-local")
+
+    assert result.peer_count == 1
+    assert result.contributing_peers == ["peer-2"]
+    assert any("peer-1" in rec.message for rec in caplog.records)
+
+
+def test_created_at_vs_received_at_ordering_and_missing_timestamp_handling():
+    ref = datetime(2026, 11, 22, 12, 5, 0, tzinfo=timezone.utc)
+    local_eval = RuleEvaluation(
+        congestion_score=0.20,
+        confidence=0.80,
+        state=TrafficState.FREE,
+    )
+
+    # Older created_at (12:01) but newer received_at (12:04:50): created_at governs rank
+    older_created = PeerStateObservation(
+        peer_id="peer-1",
+        congestion_score=0.90,
+        confidence=0.80,
+        seq=1,
+        created_at=datetime(2026, 11, 22, 12, 1, 0, tzinfo=timezone.utc),
+        received_at=ref - timedelta(seconds=10),
+    )
+    newer_created = PeerStateObservation(
+        peer_id="peer-1",
+        congestion_score=0.25,
+        confidence=0.80,
+        seq=2,
+        created_at=datetime(2026, 11, 22, 12, 4, 50, tzinfo=timezone.utc),
+        received_at=ref - timedelta(seconds=10),
+    )
+    no_ts_peer = PeerStateObservation(
+        peer_id="no-ts-peer",
+        congestion_score=0.95,
+        confidence=0.90,
+    )
+
+    kept_by_default = aggregate_peer_states(
+        local_eval,
+        [older_created, newer_created, no_ts_peer],
+        local_node_id="node-local",
+        max_age_s=60.0,
+        reference_time=ref,
+        drop_missing_timestamps=False,
+    )
+    assert "no-ts-peer" in kept_by_default.contributing_peers
+
+    dropped_when_requested = aggregate_peer_states(
+        local_eval,
+        [older_created, newer_created, no_ts_peer],
+        local_node_id="node-local",
+        max_age_s=60.0,
+        reference_time=ref,
+        drop_missing_timestamps=True,
+    )
+    assert "no-ts-peer" not in dropped_when_requested.contributing_peers
+    assert dropped_when_requested.contributing_peers == ["peer-1"]
+    assert dropped_when_requested.evaluation.congestion_score < 0.30

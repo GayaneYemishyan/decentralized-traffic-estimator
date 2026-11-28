@@ -16,18 +16,31 @@ def _ensure_finite(value: float, name: str = "value") -> float:
 
 @dataclass(frozen=True)
 class RuleConfig:
-    """Configurable thresholds and scoring weights for traffic classification."""
+    """Configurable thresholds, scoring weights, and jam/buildup boost parameters."""
 
     moderate_threshold: float = 0.35
     congested_threshold: float = 0.70
     occupancy_weight: float = 0.70
     flow_weight: float = 0.30
+    buildup_occupancy_threshold: float = 0.50
+    buildup_boost_max: float = 0.18
+    buildup_flow_factor: float = 0.35
+    jam_occupancy_threshold: float = 0.75
+    jam_flow_ratio_max: float = 0.35
+    jam_boost_gain: float = 0.12
 
     def __post_init__(self) -> None:
         _ensure_finite(self.moderate_threshold, "moderate_threshold")
         _ensure_finite(self.congested_threshold, "congested_threshold")
         _ensure_finite(self.occupancy_weight, "occupancy_weight")
         _ensure_finite(self.flow_weight, "flow_weight")
+        _ensure_finite(self.buildup_occupancy_threshold, "buildup_occupancy_threshold")
+        _ensure_finite(self.buildup_boost_max, "buildup_boost_max")
+        _ensure_finite(self.buildup_flow_factor, "buildup_flow_factor")
+        _ensure_finite(self.jam_occupancy_threshold, "jam_occupancy_threshold")
+        _ensure_finite(self.jam_flow_ratio_max, "jam_flow_ratio_max")
+        _ensure_finite(self.jam_boost_gain, "jam_boost_gain")
+
         if self.moderate_threshold < 0.0 or self.congested_threshold > 1.0:
             raise ValueError("thresholds must lie within [0.0, 1.0]")
         if self.moderate_threshold > self.congested_threshold:
@@ -36,6 +49,12 @@ class RuleConfig:
             raise ValueError("weights must be non-negative")
         if (self.occupancy_weight + self.flow_weight) <= 0.0:
             raise ValueError("sum of occupancy_weight and flow_weight must be positive")
+        if not (0.0 <= self.buildup_occupancy_threshold < 1.0):
+            raise ValueError("buildup_occupancy_threshold must lie in [0.0, 1.0)")
+        if self.buildup_boost_max < 0.0 or self.jam_boost_gain < 0.0:
+            raise ValueError("boost parameters must be non-negative")
+        if not (0.0 <= self.jam_flow_ratio_max <= 1.0):
+            raise ValueError("jam_flow_ratio_max must lie in [0.0, 1.0]")
 
 
 DEFAULT_RULE_CONFIG = RuleConfig()
@@ -69,8 +88,7 @@ def score_lane(
     occ_clamped = _clamp01(occ, "avg_occupancy")
     flow_ratio = _clamp01(flow / cap, "flow_rate_vph") if cap > 0 else 0.0
 
-    # In a traffic jam, occupancy is high while flow collapses/stalls.
-    # When occupancy is elevated (>= 0.5), dropping flow indicates breakdown/jam rather than free flow.
+    # When occupancy is elevated (>= 0.5), falling flow indicates breakdown/jam rather than free flow.
     jam_slowdown_factor = max(0.0, (occ_clamped - 0.5) * 2.0)
     effective_flow_component = (
         (1.0 - flow_ratio) * jam_slowdown_factor + flow_ratio * (1.0 - jam_slowdown_factor)
@@ -82,15 +100,18 @@ def score_lane(
 
     combined = w_occ * occ_clamped + w_flow * effective_flow_component
 
-    # When occupancy is elevated (>= 0.50), add a bounded build-up term so rising and
-    # sustained congestion cross the 0.70 threshold without inflating free-flow scores.
-    if occ_clamped >= 0.50:
-        buildup_boost = 0.18 * ((occ_clamped - 0.50) / 0.50) * (1.0 - 0.35 * flow_ratio)
-        combined = max(combined, min(1.0, combined + buildup_boost))
+    denom = max(1e-9, 1.0 - config.buildup_occupancy_threshold)
+    if occ_clamped >= config.buildup_occupancy_threshold:
+        buildup_boost = (
+            config.buildup_boost_max
+            * ((occ_clamped - config.buildup_occupancy_threshold) / denom)
+            * (1.0 - config.buildup_flow_factor * flow_ratio)
+        )
+        combined = min(1.0, combined + buildup_boost)
 
-    # Boost jam severity when occupancy is high and flow is heavily restricted.
-    if occ_clamped >= 0.75 and flow_ratio <= 0.35:
-        combined = max(combined, min(1.0, occ_clamped + 0.12 * (1.0 - flow_ratio)))
+    if occ_clamped >= config.jam_occupancy_threshold and flow_ratio <= config.jam_flow_ratio_max:
+        jam_boost = occ_clamped + config.jam_boost_gain * (1.0 - flow_ratio)
+        combined = max(combined, min(1.0, jam_boost))
 
     return _clamp01(combined, "lane_score")
 
@@ -115,8 +136,6 @@ def compute_confidence(lanes: Sequence[LaneObservation], window_seconds: float) 
         _ensure_finite(lane.avg_occupancy, "avg_occupancy")
         _ensure_finite(lane.flow_rate_vph, "flow_rate_vph")
 
-    # Active sensor coverage + temporal window reliability + vehicle/occupancy evidence.
-    # Avoids penalizing a jam when vehicles stop moving across the detector line.
     lane_coverage = min(1.0, 0.75 + 0.25 * (len(lanes) / 4.0))
     window_factor = 1.0 if win_sec > 0 else 0.5
     total_vehicles = sum(max(lane.vehicle_count, 0) for lane in lanes)

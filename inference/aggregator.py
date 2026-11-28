@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from inference.ontology import NodeMetricsSnapshot, Scope
 from inference.rules import (
@@ -14,6 +15,11 @@ from inference.rules import (
     classify_state,
 )
 from inference.state_builder import build_state_payload
+
+if TYPE_CHECKING:
+    from inference.smoother import TemporalSmoother
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -48,19 +54,6 @@ class AggregatedRegionalState:
     peer_count: int
 
 
-def _collect_unique_peers(peers: Iterable[str], max_peers: int = 64) -> List[str]:
-    seen = set()
-    ordered: List[str] = []
-    for peer_id in peers:
-        if not peer_id or peer_id in seen:
-            continue
-        seen.add(peer_id)
-        ordered.append(peer_id)
-        if len(ordered) >= max_peers:
-            break
-    return ordered
-
-
 def _to_utc_timestamp(dt: datetime) -> float:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc).timestamp()
@@ -71,6 +64,7 @@ def _is_stale(
     obs: PeerStateObservation,
     max_age_s: Optional[float],
     reference_time: Optional[datetime],
+    drop_missing_timestamps: bool = False,
 ) -> bool:
     if max_age_s is None:
         return False
@@ -79,7 +73,7 @@ def _is_stale(
         raise ValueError("max_age_s must be non-negative")
     recv_dt = obs.effective_received_at()
     if recv_dt is None:
-        return False
+        return drop_missing_timestamps
     ref_dt = reference_time if reference_time is not None else datetime.now(timezone.utc)
     age_s = _to_utc_timestamp(ref_dt) - _to_utc_timestamp(recv_dt)
     _ensure_finite(age_s, "observation_age_s")
@@ -101,8 +95,21 @@ def aggregate_peer_states(
     max_age_s: Optional[float] = None,
     reference_time: Optional[datetime] = None,
     config: RuleConfig = DEFAULT_RULE_CONFIG,
+    drop_missing_timestamps: bool = False,
 ) -> AggregatedRegionalState:
-    """Aggregate local evaluation with peer states into a regional score and confidence."""
+    """Aggregate local evaluation with peer states into a regional score and confidence.
+
+    Confidence formula:
+        ``regional_confidence = clamp01(0.75 * mean_weight + 0.25 * agreement + coverage_bonus)``
+        where ``mean_weight`` is the mean of clamped ``>= 0.05`` confidence weights
+        across the local node and contributing peers, ``agreement = 1 - min(1, 2 * MAD)``
+        from mean absolute deviation around the unweighted mean score, and
+        ``coverage_bonus = 0.15 * min(1, peer_count / 4)``.
+
+    Note: Aggregation operates per node (using ``local_node_id`` as the aggregation key,
+    not a spatial grid cell ID) and produces a point-in-time regional evaluation unless
+    passed through a ``TemporalSmoother``.
+    """
     _ensure_finite(local_evaluation.congestion_score, "local_evaluation.congestion_score")
     _ensure_finite(local_evaluation.confidence, "local_evaluation.confidence")
 
@@ -112,9 +119,18 @@ def aggregate_peer_states(
     for obs in peer_states:
         if not obs.peer_id or obs.peer_id == local_node_id:
             continue
-        score = _clamp01(obs.congestion_score, "congestion_score")
-        conf = _clamp01(obs.confidence, "confidence")
-        if _is_stale(obs, max_age_s=max_age_s, reference_time=reference_time):
+        try:
+            score = _clamp01(obs.congestion_score, "congestion_score")
+            conf = _clamp01(obs.confidence, "confidence")
+        except (TypeError, ValueError) as exc:
+            logger.warning("Skipping invalid peer observation from %r: %s", obs.peer_id, exc)
+            continue
+        if _is_stale(
+            obs,
+            max_age_s=max_age_s,
+            reference_time=reference_time,
+            drop_missing_timestamps=drop_missing_timestamps,
+        ):
             continue
 
         normalized = PeerStateObservation(
@@ -134,12 +150,7 @@ def aggregate_peer_states(
         elif _obs_rank(normalized) > _obs_rank(existing):
             best_by_peer[obs.peer_id] = normalized
 
-    contributing_peers = _collect_unique_peers(peer_order, max_peers=max_peers)
-    valid_peers: List[PeerStateObservation] = [
-        best_by_peer[peer_id] for peer_id in contributing_peers
-    ]
-
-    if not valid_peers:
+    if not peer_order:
         return AggregatedRegionalState(
             evaluation=RuleEvaluation(
                 congestion_score=local_evaluation.congestion_score,
@@ -149,6 +160,16 @@ def aggregate_peer_states(
             contributing_peers=[],
             peer_count=0,
         )
+
+    order_index = {peer_id: idx for idx, peer_id in enumerate(peer_order)}
+    ranked_peer_ids = sorted(
+        peer_order,
+        key=lambda pid: (-_obs_rank(best_by_peer[pid])[0], -best_by_peer[pid].confidence, order_index[pid]),
+    )
+    contributing_peers = ranked_peer_ids[:max_peers]
+    valid_peers: List[PeerStateObservation] = [
+        best_by_peer[peer_id] for peer_id in contributing_peers
+    ]
 
     entries: List[Tuple[float, float]] = [
         (
@@ -197,6 +218,7 @@ def build_regional_state_payload(
     max_age_s: Optional[float] = None,
     reference_time: Optional[datetime] = None,
     config: RuleConfig = DEFAULT_RULE_CONFIG,
+    drop_missing_timestamps: bool = False,
 ) -> Dict[str, object]:
     """Build a state_schema.json payload with scope='regional' and aggregated metrics."""
     aggregated = aggregate_peer_states(
@@ -206,6 +228,7 @@ def build_regional_state_payload(
         max_age_s=max_age_s,
         reference_time=reference_time,
         config=config,
+        drop_missing_timestamps=drop_missing_timestamps,
     )
     return build_state_payload(
         snapshot=snapshot,

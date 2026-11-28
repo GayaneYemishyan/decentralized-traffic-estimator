@@ -1,3 +1,4 @@
+import builtins
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -179,3 +180,28 @@ def test_validate_metrics_payload_checks_lane_counts_sum(tmp_path: Path):
     }
     with pytest.raises(SchemaValidationError, match="vehicle_count"):
         validate_metrics_payload(mismatched_metrics, contracts_dir=tmp_path)
+
+
+def test_validation_works_without_jsonschema_installed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _write_contracts(tmp_path)
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "jsonschema" or name.startswith("jsonschema."):
+            raise ImportError("simulated missing jsonschema")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+
+    payload = {
+        "schema_version": "0.2.0",
+        "node_id": "node-1",
+        "seq": 1,
+        "timestamp": "2026-11-22T12:00:10.000Z",
+        "state": "free",
+        "congestion_score": 0.15,
+        "confidence": 0.90,
+        "scope": "local",
+        "contributing_peers": [],
+    }
+    validate_state_payload(payload, contracts_dir=tmp_path)

@@ -1,7 +1,7 @@
 ﻿from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, Iterable, List, Optional, TYPE_CHECKING, Tuple
 
 from inference.ontology import (
     LaneObservation,
@@ -15,12 +15,18 @@ from inference.rules import DEFAULT_RULE_CONFIG, RuleConfig, RuleEvaluation
 if TYPE_CHECKING:
     from inference.smoother import TemporalSmoother
 
-_DEFAULT_SMOOTHER: Optional["TemporalSmoother"] = None
+_SMOOTHERS_BY_CONFIG: Dict[Tuple[float, RuleConfig], "TemporalSmoother"] = {}
+
+
+def _to_utc_aware(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def format_utc_millis(dt: datetime) -> str:
     """Format a datetime as RFC 3339 UTC with exact millisecond precision."""
-    utc_dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    utc_dt = _to_utc_aware(dt)
     millis = utc_dt.microsecond // 1000
     base = utc_dt.strftime("%Y-%m-%dT%H:%M:%S")
     return f"{base}.{millis:03d}Z"
@@ -28,10 +34,10 @@ def format_utc_millis(dt: datetime) -> str:
 
 def _parse_dt(value: Any) -> datetime:
     if isinstance(value, datetime):
-        return value
+        return _to_utc_aware(value)
     if isinstance(value, str):
         normalized = value.replace("Z", "+00:00") if value.endswith("Z") else value
-        return datetime.fromisoformat(normalized)
+        return _to_utc_aware(datetime.fromisoformat(normalized))
     raise ValueError(f"Unsupported timestamp value: {value!r}")
 
 
@@ -148,17 +154,20 @@ def process_metrics(
     schema_version: Optional[str] = None,
 ) -> Dict[str, object]:
     """Validate/convert metrics_dict, run temporal smoothing, and build a state_dict."""
+    from inference.schema_validator import validate_metrics_payload
     from inference.smoother import TemporalSmoother
 
-    global _DEFAULT_SMOOTHER
+    validate_metrics_payload(metrics_dict)
+
     active_smoother = smoother
     if active_smoother is None:
-        if _DEFAULT_SMOOTHER is None:
-            _DEFAULT_SMOOTHER = TemporalSmoother(
+        key = (float(capacity_vph), config)
+        if key not in _SMOOTHERS_BY_CONFIG:
+            _SMOOTHERS_BY_CONFIG[key] = TemporalSmoother(
                 capacity_vph=capacity_vph,
                 rule_config=config,
             )
-        active_smoother = _DEFAULT_SMOOTHER
+        active_smoother = _SMOOTHERS_BY_CONFIG[key]
 
     snapshot = snapshot_from_metrics_dict(metrics_dict)
     evaluation = active_smoother.update(snapshot)

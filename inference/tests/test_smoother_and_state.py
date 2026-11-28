@@ -1,9 +1,11 @@
 import re
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from inference.ontology import LaneObservation, NodeMetricsSnapshot, Scope, TemporalWindow, TrafficState
 from inference.smoother import TemporalSmoother
-from inference.state_builder import build_state_payload
+from inference.state_builder import build_state_payload, snapshot_from_metrics_dict
 
 
 def _snap(seq: int, occupancy: float, flow_vph: float, vehicles: int = 10):
@@ -41,7 +43,7 @@ def test_smoother_smooths_sudden_spike():
 
 def test_local_scope_forces_empty_contributing_peers():
     smoother = TemporalSmoother(alpha=1.0)
-    snap = _snap(1, occupancy=0.20, flow_vph=500.0)
+    snap = _snap(1, 0.20, 500.0)
     ev = smoother.update(snap)
     payload = build_state_payload(snap, ev, scope=Scope.LOCAL, contributing_peers=["peer-2"])
 
@@ -90,3 +92,48 @@ def test_hysteresis_reduces_oscillations_on_noisy_sequence():
 
     assert raw_transitions > 0
     assert hyst_transitions < raw_transitions
+
+
+def test_sustained_change_eventually_flips_state():
+    smoother = TemporalSmoother(alpha=0.6, hysteresis=0.05, min_dwell_steps=2)
+    initial = smoother.update(_snap(1, occupancy=0.10, flow_vph=300.0))
+    assert initial.state == TrafficState.FREE
+
+    states = [initial.state]
+    for seq in range(2, 8):
+        ev = smoother.update(_snap(seq, occupancy=0.85, flow_vph=1700.0))
+        states.append(ev.state)
+
+    assert TrafficState.CONGESTED in states
+
+
+def test_snapshot_window_branches_interval_end_interval_start_and_timestamp():
+    end_only = snapshot_from_metrics_dict({
+        "node_id": "n1",
+        "interval_end": "2026-11-24T12:00:10.000Z",
+        "duration_seconds": 5,
+        "lanes": [{"lane_id": "l1", "avg_occupancy": 0.2, "flow_rate_vph": 400.0}],
+    })
+    assert end_only.window.duration_seconds == 5.0
+
+    start_only = snapshot_from_metrics_dict({
+        "node_id": "n1",
+        "interval_start": "2026-11-24T12:00:00.000Z",
+        "duration_seconds": 8,
+        "lanes": [{"lane_id": "l1", "avg_occupancy": 0.2, "flow_rate_vph": 400.0}],
+    })
+    assert start_only.window.duration_seconds == 8.0
+
+    ts_only = snapshot_from_metrics_dict({
+        "node_id": "n1",
+        "timestamp": "2026-11-24T12:00:06.000Z",
+        "duration_seconds": 6,
+        "lanes": [{"lane_id": "l1", "avg_occupancy": 0.2, "flow_rate_vph": 400.0}],
+    })
+    assert ts_only.window.duration_seconds == 6.0
+
+
+@pytest.mark.parametrize("bad_alpha", [0.0, -0.2, 1.5, float("nan")])
+def test_smoother_rejects_invalid_alpha(bad_alpha):
+    with pytest.raises(ValueError):
+        TemporalSmoother(alpha=bad_alpha)

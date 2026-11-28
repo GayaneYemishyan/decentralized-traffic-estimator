@@ -94,3 +94,43 @@ def test_rejects_non_finite_values(bad_val):
     lane = LaneObservation("lane-1", vehicle_count=5, flow_rate_vph=bad_val, avg_occupancy=0.2)
     with pytest.raises(ValueError):
         score_lane(lane)
+
+
+def test_stalled_jam_boost_branch():
+    stalled_lane = LaneObservation(
+        lane_id="lane-1",
+        vehicle_count=18,
+        flow_rate_vph=200.0,
+        avg_occupancy=0.82,
+    )
+    free_flow_high_occ_lane = LaneObservation(
+        lane_id="lane-1",
+        vehicle_count=18,
+        flow_rate_vph=1600.0,
+        avg_occupancy=0.82,
+    )
+    jam_score = score_lane(stalled_lane, capacity_vph=2000.0)
+    flowing_score = score_lane(free_flow_high_occ_lane, capacity_vph=2000.0)
+
+    assert jam_score >= 0.82
+    assert jam_score > flowing_score
+
+
+def test_cv1_synthetic_scenarios():
+    free_snap = _make_snapshot([
+        LaneObservation("lane-1", vehicle_count=2, flow_rate_vph=450.0, avg_occupancy=0.12),
+    ])
+    rising_snap = _make_snapshot([
+        LaneObservation("lane-1", vehicle_count=8, flow_rate_vph=1200.0, avg_occupancy=0.48),
+    ])
+    congested_snap = _make_snapshot([
+        LaneObservation("lane-1", vehicle_count=16, flow_rate_vph=1500.0, avg_occupancy=0.72),
+    ])
+    jam_snap = _make_snapshot([
+        LaneObservation("lane-1", vehicle_count=20, flow_rate_vph=150.0, avg_occupancy=0.88),
+    ])
+
+    assert evaluate_snapshot(free_snap).state == TrafficState.FREE
+    assert evaluate_snapshot(rising_snap).state == TrafficState.MODERATE
+    assert evaluate_snapshot(congested_snap).state == TrafficState.CONGESTED
+    assert evaluate_snapshot(jam_snap).state == TrafficState.CONGESTED
