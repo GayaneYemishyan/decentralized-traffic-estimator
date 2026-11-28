@@ -2,7 +2,7 @@ import json
 import cv2
 import pytest
 import numpy as np
-
+from pathlib import Path
 from cv_module.replay import analyze_video
 from cv_module.validator import validate_metrics
 
@@ -12,11 +12,16 @@ from unittest.mock import patch
 from cv_module.replay import replay_video
 
 
+requires_sample_video = pytest.mark.skipif(
+    not Path("videos/traffic.mp4").is_file(),
+    reason="Sample video is not available"
+)
+
 def test_invalid_video_path():
     with pytest.raises(ValueError, match="Cannot open video"):
         replay_video("nonexistent_video.mp4")
 
-
+@requires_sample_video
 def test_video_replay():
     with patch.object(cv2, "imshow"), \
      patch.object(cv2, "waitKey", return_value=-1), \
@@ -24,12 +29,12 @@ def test_video_replay():
 
         replay_video("videos/traffic.mp4", loop=False)
 
-
+@requires_sample_video
 def test_invalid_target_fps():
     with pytest.raises(ValueError, match="Target FPS"):
         replay_video("videos/traffic.mp4", target_fps=-5)
 
-
+@requires_sample_video
 def test_analyze_video_ndjson(capsys):
     with patch(
         "cv_module.detector.VehicleDetector"
