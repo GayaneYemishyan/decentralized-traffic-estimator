@@ -23,7 +23,8 @@ flowchart LR
 ## Data flow (one interval)
 1. P1 emits a metrics message (contract `metrics`, 0.2.0).
 2. The microservice validates it and replaces `node_id` with the node's libp2p peer ID.
-3. P2 turns it into a smoothed local state. The state is written to the ledger, wrapped in a signed-by-digest envelope and broadcast.
+3. P2 turns it into a smoothed local state. The state is written to the ledger, wrapped in a digest-protected envelope and broadcast.
+   The SHA-256 digest gives integrity, not authenticity. Authenticity comes from gossipsub's authenticated from, which the microservice compares with origin_node_id.
 4. Peer envelopes arrive through the bridge: size, JSON, schema, digest, origin == authenticated sender, rate limit, de-duplication, then ledger and peer table.
 5. P2 merges the local state with fresh peers into a regional estimate (ledger only).
 6. Triggers evaluate the configured scope; alerts and clears are written to the ledger first, then dispatched.
