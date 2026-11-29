@@ -84,6 +84,56 @@ func TestSubscribePagination(t *testing.T) {
 	}
 }
 
+func TestSubscribePollByteLimit(t *testing.T) {
+	b := newTestBridge()
+	payload := make([]byte, 600<<10)
+	b.push(peer.ID("test-peer"), payload)
+	b.push(peer.ID("test-peer"), payload)
+
+	r := subscribe(t, b, "cursor=1&max=100&timeout_ms=0")
+	if len(r.Messages) != 1 {
+		t.Fatalf("got %d msgs, want 1", len(r.Messages))
+	}
+	if r.NextCursor != 2 {
+		t.Fatalf("next_cursor=%d, want 2", r.NextCursor)
+	}
+}
+
+func TestSubscribeRejectsBadCursor(t *testing.T) {
+	b := newTestBridge()
+	for _, q := range []string{"cursor=abc", "cursor=-5", "cursor=1.5"} {
+		if _, err := doSubscribe(b, q+"&timeout_ms=0"); err == nil || !strings.Contains(err.Error(), "status 400") {
+			t.Fatalf("%s: want 400, got %v", q, err)
+		}
+	}
+	// absent and 0 still mean 1
+	pushN(b, 1)
+	for _, q := range []string{"timeout_ms=0", "cursor=0&timeout_ms=0"} {
+		if r := subscribe(t, b, q); len(r.Messages) != 1 || r.Messages[0].Cursor != 1 {
+			t.Fatalf("%s: got %+v", q, r.Messages)
+		}
+	}
+}
+
+func TestSubscribeCapsResponseBytes(t *testing.T) {
+	b := newTestBridge()
+	for i := 0; i < 20; i++ {
+		b.push(peer.ID("test-peer"), jsonOfSize(maxPayloadBytes))
+	}
+	r := subscribe(t, b, "cursor=1&max=1024&timeout_ms=0")
+	if len(r.Messages) == 0 || len(r.Messages) >= 20 {
+		t.Fatalf("got %d msgs, want 1..19", len(r.Messages))
+	}
+	if r.NextCursor != uint64(len(r.Messages))+1 {
+		t.Fatalf("next_cursor=%d, got %d msgs", r.NextCursor, len(r.Messages))
+	}
+	// the rest must still be reachable
+	r2 := subscribe(t, b, fmt.Sprintf("cursor=%d&max=1024&timeout_ms=0", r.NextCursor))
+	if len(r2.Messages) == 0 || r2.Messages[0].Cursor != r.NextCursor {
+		t.Fatalf("second poll should resume at cursor %d, got %+v", r.NextCursor, r2.Messages)
+	}
+}
+
 func TestSubscribeTimeoutWhenEmpty(t *testing.T) {
 	b := newTestBridge()
 	r := subscribe(t, b, "cursor=1&timeout_ms=50")

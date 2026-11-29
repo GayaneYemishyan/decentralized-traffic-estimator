@@ -30,6 +30,7 @@ In Docker, node2 and node3 bootstrap only to node1. mDNS may also connect them d
 - Over HTTP the payload is **base64** inside a JSON wrapper.
 - A node does **not** receive its own messages. Only messages from other peers appear in `/subscribe`.
 - Delivery is best effort and at most once. Nothing is persisted; the bridge keeps the last 1024 received messages in memory.
+- Known limit: if peers send max-size payloads, the ring can hold up to 1024 × ~87 KB (~90 MB) in memory.
 
 ## HTTP API
 
@@ -58,14 +59,17 @@ Long-poll for messages received from other peers.
 
 | Query param | Default | Notes |
 |---|---|---|
-| `cursor` | `1` | first cursor you want; values below 1 are treated as 1 |
+| `cursor` | `1` | first cursor you want; `0` or absent means 1; a non-integer or negative value returns 400 |
 | `max` | `100` | max messages per response, capped at 1024 |
 | `timeout_ms` | `25000` | how long to wait if nothing is new, capped at 30000; `0` returns immediately |
+
+> Invalid `cursor` returns `400` with `{"error": "cursor must be a non-negative integer"}`.
 
 Response:
 
 ```json
 {
+  "ready": true,
   "boot_id": "173d5e1764325be2",
   "messages": [{"cursor": 1, "from": "12D3KooW...", "data": "<base64>"}],
   "next_cursor": 2,
@@ -73,10 +77,17 @@ Response:
 }
 ```
 
+> `ready` is always `true` while the bridge is serving. It says nothing about peers; use `topic_peers` in `/health` for that.
+
+| Status | Body | When |
+|---|---|---|
+| 400 | `{"error": "cursor must be a non-negative integer"}` | `cursor` is not a non-negative integer |
+
 Cursor semantics:
 
 - Every received message gets an increasing cursor starting at 1 for each node run.
 - Always pass the returned `next_cursor` as the next `cursor`. If nothing arrives before the timeout, `messages` is empty and `next_cursor` equals the cursor you sent.
+- A response carries at most about 1 MiB of base64 data. If more is waiting, `next_cursor` points at the first message not returned, so just poll again.
 - **`dropped`**: if you fall more than 1024 messages behind, the oldest are overwritten. The response starts at the oldest message still held and `dropped` is the number you missed.
 - **`boot_id`**: random per node run. If it changes, the node restarted and its cursors reset to 1, so your old cursor is meaningless (the poll would just wait forever). Reset your cursor to 1.
 

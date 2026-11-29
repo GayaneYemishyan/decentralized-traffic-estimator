@@ -22,6 +22,7 @@ const (
 	defaultPollMax  = 100
 	defaultPollWait = 25 * time.Second
 	maxPollWait     = 30 * time.Second
+	maxPollBytes    = 1 << 20
 	// base64 of 64 KiB is ~87 KB; leave room for the JSON wrapper.
 	maxPublishBody = 96 << 10
 )
@@ -66,7 +67,7 @@ func StartBridge(ctx context.Context, h host.Host, tr *Transport, addr string) (
 	if err != nil {
 		return nil, err
 	}
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Printf("bridge: %v", err)
@@ -134,9 +135,16 @@ func (b *Bridge) handlePublish(w http.ResponseWriter, r *http.Request) {
 
 func (b *Bridge) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	cursor, _ := strconv.ParseUint(q.Get("cursor"), 10, 64)
-	if cursor < 1 {
-		cursor = 1
+	cursor := uint64(1)
+	if s := q.Get("cursor"); s != "" {
+		v, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "cursor must be a non-negative integer")
+			return
+		}
+		if v > 0 {
+			cursor = v // 0 still means 1
+		}
 	}
 	limit := defaultPollMax
 	if v, err := strconv.Atoi(q.Get("max")); err == nil && v > 0 {
@@ -162,8 +170,14 @@ func (b *Bridge) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		}
 		if cursor <= b.last {
 			msgs := make([]bridgeMsg, 0, limit)
+			size := 0
 			for c := cursor; c <= b.last && len(msgs) < limit; c++ {
-				msgs = append(msgs, b.ring[(c-1)%ringSize])
+				m := b.ring[(c-1)%ringSize]
+				if len(msgs) > 0 && size+len(m.Data) > maxPollBytes {
+					break
+				}
+				size += len(m.Data)
+				msgs = append(msgs, m)
 			}
 			next := cursor + uint64(len(msgs))
 			b.mu.Unlock()
@@ -186,6 +200,7 @@ func (b *Bridge) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 
 func (b *Bridge) subscribeResp(msgs []bridgeMsg, next, dropped uint64) map[string]any {
 	return map[string]any{
+		"ready":       true, // bridge is serving; use topic_peers for connectivity
 		"boot_id":     b.bootID,
 		"messages":    msgs,
 		"next_cursor": next,
