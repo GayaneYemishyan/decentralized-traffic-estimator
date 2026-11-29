@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-pytest.importorskip("inference")
+if os.environ.get("REQUIRE_INFERENCE") == "1":
+    import inference  # noqa: F401  (fail loudly in CI)
+else:
+    pytest.importorskip("inference")
 
 from src import serializer as s  # noqa: E402
 from src.inference_adapter import LilitInference, PeerObservation  # noqa: E402
