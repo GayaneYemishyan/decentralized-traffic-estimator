@@ -1,6 +1,7 @@
 # Build from the repo root:  docker build -f orchestration/Dockerfile .
 FROM python:3.11-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app
+ENV LEDGER_PATH=/data/ledger.db
 WORKDIR /app
 
 COPY orchestration/requirements.txt orchestration/requirements.txt
