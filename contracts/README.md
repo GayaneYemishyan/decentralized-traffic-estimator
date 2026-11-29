@@ -16,12 +16,17 @@ Single source of truth for everything crossing a module boundary. Current versio
 - Any change = a Contract Change Proposal in a PR, approved by the affected pair, with updated examples.
 
 ## Protocol rules (no schema change)
+- **One version for the whole contract set.** `metrics`, `state` and `envelope` all carry the same `schema_version` (`SUPPORTED_SCHEMA_VERSION` in `serializer.py`). Any schema change bumps it for all three, and examples move with it.
 - Only `scope: local` states are broadcast and aggregated (regional states stay on the node, no echo loops).
 - Peer states are ordered per peer by envelope `created_at` (tie-break `seq`); `seq` resets on restart.
 - Freshness (`max_age_s`) uses the receiver's `received_at`, never the peer's clock.
 - `node_id` == libp2p peer ID; receivers enforce `origin_node_id == from`. The peer ID must never change (`-key`).
-- State `schema_version` is the state contract version, not the metrics version.
 - P1 -> P4 plumbing: one metrics JSON per line (NDJSON) on stdout; all logs on stderr.
 - Triggers compare `congestion_score >= 0.80` (inclusive) with `confidence >= 0.65`; clear below `0.70`.
   Default scope is `local` so a single jammed node is not diluted by a regional average.
 - Delivery is at-most-once and unordered; receivers de-duplicate on `message_id`.
+
+## Canonical JSON (defines `payload_sha256` and the ledger hash)
+UTF-8, keys sorted, separators `,` and `:` (no spaces), `ensure_ascii=False`, no NaN/Infinity, numbers as Python
+`repr` (shortest round-trip float; `0.8` not `0.80`; `1.0` stays `1.0`). Any other implementation must reproduce
+these bytes exactly. Only Python computes and verifies digests today (Go stays opaque).
