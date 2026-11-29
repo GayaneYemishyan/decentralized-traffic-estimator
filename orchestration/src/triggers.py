@@ -8,13 +8,13 @@ A small, deterministic state machine over *state messages*:
                                                            emits congestion_cleared
 
 Design decisions (all configurable, all boundary-tested):
-  * Compare ``congestion_score`` (as the contract says), never the label.
-  * Enter is inclusive (>=), exit is strict (<). exit_score < enter_score gives a
+- Compare ``congestion_score`` (as the contract says), never the label.
+- Enter is inclusive (>=), exit is strict (<). exit_score < enter_score gives a
     hysteresis band in which an active alert neither clears nor re-fires.
-  * Low-confidence readings never *start* an alert. Clearing looks at the score
+- Low-confidence readings never *start* an alert. Clearing looks at the score
     only, so an alert cannot get stuck because confidence dipped.
-  * After a clear, a new alert is suppressed for ``cooldown_s`` (anti-flapping).
-  * Engine state is in memory: after a node restart a jam in progress alerts again.
+- After a clear, a new alert is suppressed for ``cooldown_s`` (anti-flapping).
+- Engine state is in memory: after a node restart a jam in progress alerts again.
 """
 from __future__ import annotations
 
@@ -22,8 +22,11 @@ import json
 import logging
 import math
 import os
+import queue
 import threading
 import time
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
@@ -57,7 +60,7 @@ class TriggerConfig:
     enter_consecutive: int = 2
     exit_consecutive: int = 2
     cooldown_s: float = 30.0
-    scope: str = "regional"  # which state scope is evaluated
+    scope: str = "local"  # which state scope is evaluated
 
     def __post_init__(self) -> None:
         enter = _finite(self.enter_score, "enter_score")
@@ -186,6 +189,40 @@ class JsonlActionSink:
             fh.write(line + "\n")
             fh.flush()
             os.fsync(fh.fileno())
+
+
+class WebhookSink:
+    """POSTs each action as JSON from a worker thread, so a slow endpoint never blocks the control loop.
+
+    Intended for a LOCAL controller/dashboard URL (offline-first: no cloud). Best effort: the
+    ledger already holds the authoritative record, so a full queue or failed POST only logs.
+    """
+
+    def __init__(self, url: str, *, timeout_s: float = 2.0, queue_size: int = 100) -> None:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"invalid webhook url {url!r}")
+        self._url, self._timeout = url, timeout_s
+        self._q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=queue_size)
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        threading.Thread(target=self._worker, name="webhook", daemon=True).start()
+
+    def __call__(self, action: Action) -> None:
+        try:
+            self._q.put_nowait(action.to_payload())
+        except queue.Full:
+            log.warning("webhook queue full; dropping %s", action.kind)
+
+    def _worker(self) -> None:
+        while True:
+            payload = self._q.get()
+            req = urllib.request.Request(
+                self._url, method="POST", headers={"Content-Type": "application/json"},
+                data=json.dumps(payload, sort_keys=True, allow_nan=False).encode("utf-8"))
+            try:
+                self._opener.open(req, timeout=self._timeout).close()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("webhook POST failed: %s", exc)
 
 
 def dispatch(action: Action, handlers: Iterable[ActionHandler]) -> int:
