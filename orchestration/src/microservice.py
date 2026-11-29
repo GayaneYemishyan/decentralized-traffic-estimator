@@ -39,9 +39,20 @@ from .serializer import (
     validate_metrics,
     validate_state,
 )
-from .triggers import Action, ActionHandler, JsonlActionSink, TriggerConfig, TriggerEngine, dispatch, log_handler
+from .triggers import (
+    Action,
+    ActionHandler,
+    JsonlActionSink,
+    TriggerConfig,
+    TriggerEngine,
+    WebhookSink,
+    dispatch,
+    log_handler,
+)
 
 log = logging.getLogger(__name__)
+
+MAX_CONTRIBUTING_PEERS = 64  # state_schema.json: contributing_peers maxItems
 
 
 class ServiceError(Exception):
@@ -115,11 +126,13 @@ class PeerTable:
             self._items[obs.peer_id] = obs
             return True
 
-    def snapshot(self, now: datetime) -> list[PeerObservation]:
-        """Fresh observations, sorted by peer_id for deterministic output."""
+    def snapshot(self, now: datetime, limit: int | None = None) -> list[PeerObservation]:
+        """Fresh observations (the `limit` most recently received), sorted by peer_id."""
         with self._lock:
             fresh = [o for o in self._items.values()
                      if (now - o.received_at).total_seconds() <= self._max_age_s]
+        if limit is not None and len(fresh) > limit:
+            fresh = sorted(fresh, key=lambda o: o.received_at, reverse=True)[:limit]
         return sorted(fresh, key=lambda o: o.peer_id)
 
     def prune(self, now: datetime, factor: float = 10.0) -> int:
@@ -391,7 +404,8 @@ class Microservice:
     def _regional_and_triggers(self, metrics, local, now) -> tuple[dict[str, Any] | None, list[Action]]:
         regional: dict[str, Any] | None
         try:
-            regional = dict(self._inference.regional_state(metrics, local, self._peers.snapshot(now), now=now))
+            peers = self._peers.snapshot(now, limit=MAX_CONTRIBUTING_PEERS)
+            regional = dict(self._inference.regional_state(metrics, local, peers, now=now))
             validate_state(regional)
             if regional.get("scope") != "regional" or regional.get("node_id") != self.node_id:
                 raise ContractError("regional_state returned wrong scope or node_id")
@@ -454,26 +468,22 @@ class Microservice:
             self._count("peer_duplicate")
             return "duplicate"
 
+        # Replayed history is neither used nor recorded: ledger growth follows fresh traffic only.
+        if (now - env.created_at).total_seconds() > cfg.max_created_age_s:
+            self._count("peer_stale")
+            return "stale"
+
         outcome = self._record("state", dict(env.payload), env.origin_node_id, env.message_id)
         if outcome != "error":
             self._seen.add(env.message_id)
         if outcome == "duplicate":
             self._count("peer_duplicate")
             return "duplicate"
-
-        # Replayed history (e.g. the bridge buffer after our restart) is audited but not used as live data.
-        if (now - env.created_at).total_seconds() > cfg.max_created_age_s:
-            self._count("peer_stale")
-            return "stale"
         payload = env.payload
         self._peers.update(PeerObservation(
-            peer_id=env.origin_node_id,
-            congestion_score=payload["congestion_score"],
-            confidence=payload["confidence"],
-            seq=payload["seq"],
-            created_at=env.created_at,
-            received_at=now,
-        ))
+            peer_id=env.origin_node_id, congestion_score=payload["congestion_score"],
+            confidence=payload["confidence"], seq=payload["seq"],
+            created_at=env.created_at, received_at=now))
         self._count("peer_accepted")
         return "accepted"
 
@@ -556,6 +566,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cooldown", type=float, default=30.0)
     p.add_argument("--trigger-scope", choices=("local", "regional"), default=env("TRIGGER_SCOPE", "local"))
     p.add_argument("--actions-file", default=env("ACTIONS_FILE"), help="append actions as JSON lines")
+    p.add_argument("--webhook-url", default=env("WEBHOOK_URL"))
     p.add_argument("--log-level", default=env("LOG_LEVEL", "INFO"))
     return p
 
@@ -573,7 +584,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = ServiceConfig(
             ledger_path=args.ledger, node_id=args.node_id,
             enforce_peer_identity=not args.no_peer_identity_check, startup_timeout_s=args.startup_timeout,
-            peer_max_age_s=args.peer_max_age, max_future_skew_s=args.max_future_skew_s,
+            peer_max_age_s=args.peer_max_age, max_future_skew_s=args.max_future_skew,
             peer_rate_per_s=args.peer_rate, global_rate_per_s=args.global_rate, trigger=trigger)
     except ValueError as exc:
         parser.error(str(exc))
@@ -586,6 +597,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     handlers: list[ActionHandler] = [log_handler]
     if args.actions_file:
         handlers.append(JsonlActionSink(args.actions_file))
+    if args.webhook_url:
+        handlers.append(WebhookSink(args.webhook_url))
 
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
