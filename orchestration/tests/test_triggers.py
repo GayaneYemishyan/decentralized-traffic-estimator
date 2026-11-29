@@ -19,7 +19,7 @@ class Clock:
         self.t += dt
 
 
-def state(score: float, conf: float = 0.9, scope: str = "regional", seq: int = 0) -> dict:
+def state(score: float, conf: float = 0.9, scope: str = "local", seq: int = 0) -> dict:
     return {"schema_version": "0.2.0", "node_id": "node-a", "seq": seq, "timestamp": "2026-11-24T12:00:00.000Z",
             "state": "congested", "congestion_score": score, "confidence": conf, "scope": scope,
             "contributing_peers": []}
@@ -108,10 +108,10 @@ def test_cooldown_suppresses_realert_then_allows():
 
 
 def test_scope_filter():
-    eng, _ = engine()
-    assert eng.evaluate(state(0.99, scope="local")) == []
-    eng_local, _ = engine(scope="local")
-    assert kinds(eng_local.evaluate(state(0.99, scope="local"))) == [ALERT]
+    eng, _ = engine()  # default scope is local
+    assert eng.evaluate(state(0.99, scope="regional")) == []
+    eng_reg, _ = engine(scope="regional")
+    assert kinds(eng_reg.evaluate(state(0.99, scope="regional"))) == [ALERT]
 
 
 @pytest.mark.parametrize("bad", [
