@@ -1,8 +1,12 @@
 """Unit tests for src/microservice.py: fake bridge, fake inference, real ledger."""
 from __future__ import annotations
 
+import io
 import json
+import signal
+import sys
 import threading
+import types
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -226,9 +230,9 @@ def test_stale_peer_drops_out_of_regional(svc, clock):
     assert svc.handle_metrics(metrics_json(0.1, 2)).regional["contributing_peers"] == []
 
 
-def test_replayed_old_envelope_is_audited_but_not_used(svc, ledger):
+def test_replayed_old_envelope_is_neither_used_nor_recorded(svc, ledger):
     assert svc.handle_peer_message(peer_msg(now=NOW - timedelta(hours=1))) == "stale"
-    assert ledger.count() == 1
+    assert ledger.count() == 0
     assert svc.handle_metrics(metrics_json()).regional["contributing_peers"] == []
 
 
@@ -295,6 +299,21 @@ def test_peer_table_evicts_oldest_when_full():
     assert len(t) == 2 and [o.peer_id for o in t.snapshot(NOW + timedelta(seconds=2))] == ["b", "c"]
 
 
+def test_peer_table_snapshot_cap_keeps_most_recent():
+    t = PeerTable(200, 100)
+    for i in range(70):
+        t.update(obs(f"p{i:03d}", 0, 1, received=NOW + timedelta(seconds=i)))
+    snap = t.snapshot(NOW + timedelta(seconds=69), limit=64)
+    assert len(snap) == 64 and "p000" not in {o.peer_id for o in snap}
+
+
+def test_regional_state_never_exceeds_64_peers(svc):
+    for i in range(70):
+        assert svc.handle_peer_message(peer_msg(0.5, node=f"peer-{i}")) == "accepted"
+    result = svc.handle_metrics(metrics_json(0.1))
+    assert result.regional is not None and len(result.regional["contributing_peers"]) == 64
+
+
 # ----------------------------------------------------------------- run loop
 def test_run_processes_source_and_exits_cleanly(make_service, bridge):
     service = make_service()
@@ -326,3 +345,20 @@ def test_run_exits_3_when_identity_changes(make_service, bridge):
         yield metrics_json(0.1, 2)
 
     assert service.run(source(), stop) == 3
+
+
+def test_main_smoke_no_bridge(tmp_path, monkeypatch):
+    from src import microservice as ms
+    monkeypatch.setattr(ms, "LilitInference", lambda **kw: FakeInference())
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(metrics_json(0.1, 1) + b"\n")))
+    saved = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    db = tmp_path / "smoke.db"
+    try:
+        code = ms.main(["--no-bridge", "--node-id", "node-smoke", "--ledger", str(db),
+                        "--max-future-skew", "5", "--log-level", "ERROR"])
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+    assert code == 0
+    with Ledger(db) as led:
+        assert led.count() == 2 and led.verify_chain()
