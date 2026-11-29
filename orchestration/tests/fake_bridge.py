@@ -1,4 +1,4 @@
-"""In-process fake of the Go bridge, a faithful port of p2p-networking/bridge.go (PR #53).
+"""In-process fake of the Go bridge, a port of p2p-networking/bridge.go (PR #53).
 
 Mirrors its observable behaviour so the Python client is tested against the real
 wire format: JSON shapes ({"ok": true}, messages with cursor/from/data), cursors that mean
@@ -21,13 +21,14 @@ import time
 import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 MAX_PAYLOAD = 65536
 DEFAULT_POLL_MAX = 100
 DEFAULT_POLL_WAIT = 25.0
 MAX_POLL_WAIT = 30.0
 MAX_PUBLISH_BODY = 96 << 10
+MAX_POLL_BYTES = 1 << 20
 
 
 def _valid_payload(data: bytes) -> str | None:
@@ -39,6 +40,16 @@ def _valid_payload(data: bytes) -> str | None:
     except ValueError:
         return "payload is not valid JSON"
     return None
+
+
+def _entry_data_len(entry: dict) -> int:
+    raw_b64 = entry.get("data")
+    if isinstance(raw_b64, str):
+        try:
+            return len(base64.b64decode(raw_b64))
+        except (ValueError, binascii.Error):
+            return len(raw_b64.encode("utf-8"))
+    return 0
 
 
 class FakeBridge:
@@ -106,7 +117,7 @@ class FakeBridge:
                 if url.path == "/publish":
                     return self._publish() if method == "POST" else self._send(405, {"error": "POST only"})
                 if url.path == "/subscribe":
-                    return self._subscribe(parse_qs(url.query))
+                    return self._subscribe(url.query)
                 if method == "GET" and url.path == "/health":
                     return self._health()
                 if method == "GET" and url.path == "/peers":
@@ -133,18 +144,39 @@ class FakeBridge:
                     bridge.published.append(raw)
                 self._send(200, {"ok": True})
 
-            def _subscribe(self, q: dict) -> None:
-                def num(name: str, default: int) -> int:
+            def _subscribe(self, raw_query: str) -> None:
+                params: dict[str, str] = {}
+                for part in raw_query.split("&"):
+                    if not part:
+                        continue
+                    k, _, v = part.partition("=")
+                    params[k] = v
+
+                cursor = 1
+                if "cursor" in params and params["cursor"] != "":
                     try:
-                        return int(q.get(name, [""])[0])
+                        parsed = int(params["cursor"], 10)
+                    except ValueError:
+                        return self._send(400, {"error": "cursor must be a non-negative integer"})
+                    if parsed < 0 or not params["cursor"].isdigit():
+                        return self._send(400, {"error": "cursor must be a non-negative integer"})
+                    if parsed > 0:
+                        cursor = parsed
+
+                def opt_int(name: str, default: int) -> int:
+                    val = params.get(name, "")
+                    if val == "":
+                        return default
+                    try:
+                        return int(val, 10)
                     except ValueError:
                         return default
-                cursor = max(num("cursor", 0), 1)
+
                 max_n = DEFAULT_POLL_MAX
-                if (v := num("max", 0)) > 0:
+                if (v := opt_int("max", 0)) > 0:
                     max_n = min(v, bridge.ring_size)
                 wait = DEFAULT_POLL_WAIT
-                if (v := num("timeout_ms", -1)) >= 0:
+                if (v := opt_int("timeout_ms", -1)) >= 0:
                     wait = min(v / 1000, MAX_POLL_WAIT)
                 deadline = time.monotonic() + wait
                 dropped = 0
@@ -156,7 +188,15 @@ class FakeBridge:
                             cursor = oldest
                         if cursor <= bridge._last:
                             stop = min(bridge._last, cursor + max_n - 1)
-                            msgs = [bridge._ring[c] for c in range(cursor, stop + 1)]
+                            msgs = []
+                            size = 0
+                            for c in range(cursor, stop + 1):
+                                m = bridge._ring[c]
+                                msg_len = _entry_data_len(m)
+                                if len(msgs) > 0 and size + msg_len > MAX_POLL_BYTES:
+                                    break
+                                size += msg_len
+                                msgs.append(m)
                             payload = {"boot_id": bridge.boot_id, "messages": msgs,
                                        "next_cursor": cursor + len(msgs), "dropped": dropped}
                             break
