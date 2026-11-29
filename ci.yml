@@ -1,0 +1,42 @@
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -r orchestration/requirements-dev.txt
+      - name: CI-1 contract examples
+        run: python scripts/validate_examples.py
+      - name: orchestration tests
+        working-directory: orchestration
+        env:
+          REQUIRE_INFERENCE: ${{ hashFiles('inference/__init__.py') != '' && '1' || '0' }}
+        run: pytest -q -rs
+      - name: shell syntax
+        run: bash -n orchestration/entrypoint.sh scripts/*.sh
+      - name: inference tests
+        if: hashFiles('inference/__init__.py') != ''
+        run: python -m pytest inference/tests -q
+      - name: end-to-end acceptance table (pipeline mode)
+        if: hashFiles('inference/__init__.py') != '' && hashFiles('cv_module/synthetic.py') != ''
+        run: python scripts/integration_test.py
+      # TODO(Vika): add the cv_module tests once the video-dependent ones skip when videos/ is empty.
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - if: hashFiles('p2p-networking/go.mod') != ''
+        uses: actions/setup-go@v5
+        with: {go-version-file: p2p-networking/go.mod}
+      - if: hashFiles('p2p-networking/go.mod') != ''
+        working-directory: p2p-networking
+        run: go vet ./... && go test ./...
