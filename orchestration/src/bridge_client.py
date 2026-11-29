@@ -309,7 +309,7 @@ class BridgeClient:
         if changed:
             log.warning("bridge restarted (boot_id changed); resetting cursor to 0")
             if cursor != 0:
-                result, _ = self._poll_once(0, timeout_ms, max_messages)
+                result, _ = self._poll_once(0, 0, max_messages)   # was timeout_ms: no second long-poll
             result = PollResult(result.messages, result.next_cursor, result.dropped,
                                 result.malformed, restarted=True)
         elif result.next_cursor < cursor:
