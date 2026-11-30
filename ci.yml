@@ -28,7 +28,11 @@ jobs:
       - name: end-to-end acceptance table (pipeline mode)
         if: hashFiles('inference/__init__.py') != '' && hashFiles('cv_module/synthetic.py') != ''
         run: python scripts/integration_test.py
-      # TODO(Vika): add the cv_module tests once the video-dependent ones skip when videos/ is empty.
+      - name: cv_module tests (no model, no video)
+        if: hashFiles('cv_module/__main__.py') != ''
+        run: |
+          pip install opencv-python-headless numpy jsonschema pytest
+          python -m pytest tests -q
 
   go:
     runs-on: ubuntu-latest
