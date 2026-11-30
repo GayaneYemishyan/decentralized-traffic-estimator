@@ -1,15 +1,8 @@
-
 import argparse
-import json
 import time
 from datetime import datetime, timedelta, timezone
-from cv_module.validator import validate_metrics
 from cv_module.synthetic import generate_synthetic_metrics
-
-
-
-def format_timestamp(dt):
-    return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+from cv_module.metrics_output import build_metrics_payload, emit_metrics
 
 
 def main():
@@ -106,7 +99,8 @@ def main():
             device=args.device,
             image_size=args.imgsz,
             show=args.show,
-            config_path=args.config
+            config_path=args.config,
+            node_id=args.node_id
         )
         return
     
@@ -150,18 +144,16 @@ def main():
                 **metrics
                 })
 
-            payload = {
-                "schema_version": "0.2.0",
-                "node_id": args.node_id,
-                "seq": seq,
-                "interval_start": format_timestamp(interval_start),
-                "interval_end": format_timestamp(interval_end),
-                "source": "synthetic",
-                "lanes": lanes
-            }
+            payload = build_metrics_payload(
+                node_id=args.node_id,
+                seq=seq,
+                interval_start=interval_start,
+                interval_end=interval_end,
+                source="synthetic",
+                lanes=lanes
+            )
 
-            validate_metrics(payload)
-            print(json.dumps(payload), flush=True)
+            emit_metrics(payload)
 
             interval_start = interval_end
             seq += 1

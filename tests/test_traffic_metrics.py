@@ -184,3 +184,16 @@ def test_polygon_roi_overlapping_vehicles():
     )
 
     assert result == pytest.approx(9 / 36)
+
+def test_stopped_vehicles_high_occupancy():
+    metrics = TrafficMetrics("lane-1")
+
+    metrics.record_occupancy(0.85)
+    metrics.record_occupancy(0.90)
+    metrics.record_occupancy(0.95)
+
+    result = metrics.snapshot(5)
+
+    assert result["vehicle_count"] == 0
+    assert result["flow_rate_vph"] == 0
+    assert result["avg_occupancy"] == pytest.approx(0.90)
