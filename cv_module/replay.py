@@ -316,7 +316,7 @@ def analyze_video(
 
         remaining = video_elapsed - interval_start
 
-        if remaining > 0:
+        if remaining >= 1 / fps:
             snapshot = metrics.snapshot(remaining)
 
             payload = build_metrics_payload(
