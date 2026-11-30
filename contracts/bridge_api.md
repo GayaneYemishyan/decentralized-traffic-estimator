@@ -50,11 +50,11 @@ contracts/bridge_api.md: replace the /health section.
 markdown
 ## GET /health
 Always 200 once the HTTP server is up (it only starts after the libp2p host and pubsub exist):
-`{"ready": true, "peer_id": "12D3KooW...", "peer_count": 3, "topic_peers": 2, "boot_id": "..."}`
-- `ready` means "the bridge is up". Use `topic_peers` for connectivity. A lone node has `topic_peers: 0` and keeps working.
-- `peer_id` is this node's own libp2p ID and must never change for a node (run Go with `-key`). The Python service exits
-  with code 3 if it changes. `boot_id` changes on every bridge start by design and does not.
-
+`{"peer_id": "12D3KooW...", "peer_count": 3, "topic_peers": 2, "boot_id": "..."}`
+- A reply means the bridge is up. Use `topic_peers` for connectivity; a lone node has `topic_peers: 0` and keeps working.
+- `peer_id` is this node's libp2p ID and must never change (run Go with `-key`). The Python service exits with
+  code 3 if it changes. `boot_id` changes on every bridge start by design and does not.
+  
 ## GET /peers
 200 `{"peers": ["12D3KooW...", "..."]}`
 

@@ -25,6 +25,7 @@ Single source of truth for everything crossing a module boundary. Current versio
 - Triggers compare `congestion_score >= 0.80` (inclusive) with `confidence >= 0.65`; clear below `0.70`.
   Default scope is `local` so a single jammed node is not diluted by a regional average.
 - Delivery is at-most-once and unordered; receivers de-duplicate on `message_id`.
+- Envelopes older than 60 s are treated as replayed history and are never aggregated. 
 
 ## Canonical JSON (defines `payload_sha256` and the ledger hash)
 UTF-8, keys sorted, separators `,` and `:` (no spaces), `ensure_ascii=False`, no NaN/Infinity, numbers as Python

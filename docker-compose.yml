@@ -11,7 +11,7 @@ x-node-env: &node-env
   ACTIONS_FILE: /data/actions.jsonl
   LANES: ${LANES:-4}
   INTERVAL: ${INTERVAL:-5}
-  TRIGGER_SCOPE: ${TRIGGER_SCOPE:-regional}
+  TRIGGER_SCOPE: ${TRIGGER_SCOPE:-local}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-node: &node
