@@ -363,11 +363,11 @@ def test_poll_argument_validation(client, kwargs):
 def test_health_and_peers(client, bridge):
     h = client.health()
     assert h["peer_id"] == bridge.peer_id and h["boot_id"] == bridge.boot_id
-    assert h["topic_peers"] == 1 and h["peer_count"] == 1 and h["ready"] is True
+    assert h["topic_peers"] == 1 and h["peer_count"] == 1
     assert client.peers() == bridge.peers
 
 
-@pytest.mark.parametrize("reply", [{"ready": True}, {"peer_id": "p"}, {"peer_id": 5, "boot_id": "b"}])
+@pytest.mark.parametrize("reply", [{"topic_peers": 1}, {"peer_id": "p"}, {"peer_id": 5, "boot_id": "b"}])
 def test_health_requires_peer_id_and_boot_id(client, bridge, reply):
     bridge.reply_next(reply)
     with pytest.raises(BridgeProtocolError, match="peer_id/boot_id"):
@@ -381,21 +381,14 @@ def test_health_garbage(client, bridge):
 
 
 def test_lone_node_is_up_with_zero_topic_peers(bridge):
-    """ready == "bridge up"; a node with no peers must still start (offline-first)."""
+    """Any valid /health reply means up; a node with no peers must still start (offline-first)."""
     bridge.topic_peers.clear()
     c = BridgeClient(bridge.url, backoff_base_s=0.01, backoff_cap_s=0.02)
     h = c.health()
-    assert h["ready"] is True and h["topic_peers"] == 0
+    assert h["peer_id"] == bridge.peer_id and h["boot_id"] == bridge.boot_id and h["topic_peers"] == 0
     t0 = time.monotonic()
     assert c.wait_ready(timeout_s=3)
     assert time.monotonic() - t0 < 1.0
-
-
-def test_wait_ready_waits_while_bridge_reports_not_ready(bridge):
-    c = BridgeClient(bridge.url, backoff_base_s=0.01, backoff_cap_s=0.02)
-    bridge.reply_next({"ready": False, "peer_id": "p", "boot_id": "b"}, n=2)
-    assert c.wait_ready(timeout_s=3)
-    assert bridge.request_count("/health") == 3
 
 
 def test_wait_ready_waits_for_the_bridge_to_start_answering(bridge):

@@ -3,10 +3,9 @@
 Mirrors its observable behaviour so the Python client is tested against the real
 wire format: JSON shapes ({"ok": true}, messages with cursor/from/data), cursors that mean
 "next cursor to read" (starting at 1, clamped), the ring buffer with ``dropped``,
-``ready`` meaning "bridge up", ``validPayload`` (1..65536 bytes and valid
-JSON, else 400) and ``boot_id``. It can also inject failures the real bridge will
-produce: 5xx, dropped connections, slow replies, non-JSON replies, arbitrary JSON
-replies and restarts (new ``boot_id``, cursors back to 1).
+``validPayload`` (1..65536 bytes and valid JSON, else 400) and ``boot_id``. It can also
+inject failures the real bridge will produce: 5xx, dropped connections, slow replies,
+non-JSON replies, arbitrary JSON replies and restarts (new ``boot_id``, cursors back to 1).
 
 Reusable for integration tests (it lets the orchestration run with no Go binary).
 """
@@ -58,7 +57,7 @@ class FakeBridge:
         self.ring_size = ring_size
         self.peer_id = peer_id
         self.peers: list[str] = ["12D3KooWFakeOtherPeer00000000000000000000000000"]
-        self.topic_peers: list[str] = list(self.peers)  # ready == bool(topic_peers), as in handleHealth
+        self.topic_peers: list[str] = list(self.peers)
         self.published: list[bytes] = []
         self.requests: list[tuple[str, str]] = []  # (method, path without query)
         self.boot_id = uuid.uuid4().hex[:16]
@@ -125,7 +124,7 @@ class FakeBridge:
                 self._send(404, {"error": "not found"})
 
             def _health(self) -> None:
-                self._send(200, {"ready": True, "peer_id": bridge.peer_id,  # "bridge up"; connectivity = topic_peers
+                self._send(200, {"peer_id": bridge.peer_id,
                                  "peer_count": len(bridge.peers), "topic_peers": len(bridge.topic_peers),
                                  "boot_id": bridge.boot_id})
 
@@ -242,10 +241,6 @@ class FakeBridge:
         self.stop()
 
     # ---- test controls
-    @property
-    def ready(self) -> bool:
-        return True
-
     def inject(self, data: bytes, from_peer: str = "12D3KooWFakeOtherPeer00000000000000000000000000") -> int:
         """Pretend a peer sent ``data``. Returns the assigned cursor."""
         return self.inject_raw({"from": from_peer, "data": base64.b64encode(data).decode()})
