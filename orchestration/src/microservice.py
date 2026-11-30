@@ -67,7 +67,7 @@ class ServiceConfig:
     startup_timeout_s: float = 30.0
     poll_timeout_ms: int = 5000
     peer_max_age_s: float = 30.0            # freshness, measured on OUR clock (received_at)
-    max_created_age_s: float = 300.0        # replay guard on the peer's created_at (sanity bound)
+    max_created_age_s: float = 60.0         # older envelopes are replayed history: audited by the bridge replay, never used
     max_future_skew_s: float = 30.0
     max_peers: int = 1024
     seen_cache_size: int = 4096
@@ -469,8 +469,12 @@ class Microservice:
             return "duplicate"
 
         # Replayed history is neither used nor recorded: ledger growth follows fresh traffic only.
-        if (now - env.created_at).total_seconds() > cfg.max_created_age_s:
+        age_s = (now - env.created_at).total_seconds()
+        if age_s > cfg.max_created_age_s:
             self._count("peer_stale")
+            if self._throttle.allow(f"stale:{env.origin_node_id}"):
+                log.warning("dropping stale envelope from %s (age=%.1fs > max_created_age_s=%.1fs)",
+                            env.origin_node_id, age_s, cfg.max_created_age_s)
             return "stale"
 
         outcome = self._record("state", dict(env.payload), env.origin_node_id, env.message_id)
