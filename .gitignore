@@ -1,3 +1,26 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Pytest / coverage / packaging
+.pytest_cache/
+.coverage
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE & OS clutter
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
 *.exe
 *.test
 *.out
@@ -8,4 +31,4 @@ keys/
 */.env
 .pytest_cache/
 .env
-*.pyc
+
