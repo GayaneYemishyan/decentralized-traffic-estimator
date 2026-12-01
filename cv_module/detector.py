@@ -1,5 +1,7 @@
-
+import sys
+from contextlib import redirect_stdout
 from dataclasses import dataclass
+
 
 
 VEHICLE_CLASSES = {
@@ -35,25 +37,25 @@ class VehicleDetector:
         device="cpu",
         image_size=640
     ):
-        from ultralytics import YOLO
-
-        self.model = YOLO(model_path)
+        with redirect_stdout(sys.stderr):
+            from ultralytics import YOLO
+            self.model = YOLO(model_path)
         self.confidence = confidence
         self.device = device
         self.image_size = image_size
 
     def detect_and_track(self, frame):
-
-        result = self.model.track(
-            frame,
-            persist=True,
-            tracker="bytetrack.yaml",
-            classes=list(VEHICLE_CLASSES.keys()),
-            conf=self.confidence,
-            device=self.device,
-            imgsz=self.image_size,
-            verbose=False
-        )[0]
+        with redirect_stdout(sys.stderr):
+            result = self.model.track(
+                frame,
+                persist=True,
+                tracker="bytetrack.yaml",
+                classes=list(VEHICLE_CLASSES.keys()),
+                conf=self.confidence,
+                device=self.device,
+                imgsz=self.image_size,
+                verbose=False
+            )[0]
 
         vehicles = []
         boxes = result.boxes
