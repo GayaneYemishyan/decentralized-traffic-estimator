@@ -38,3 +38,6 @@ __pycache__/
 .venv/
 .env
 videos/*.mp4
+
+*.pt
+
