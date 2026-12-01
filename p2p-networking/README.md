@@ -36,6 +36,8 @@ In Docker, node2 and node3 bootstrap only to node1. mDNS may also connect them d
 
 The bridge has no authentication. Keep it bound to localhost.
 
+Hardening choices (deliberate): the bridge is localhost-only by design; `cursor=0` is treated as 1 while non-integer or negative values return 400; and `ringSize` stays at 1024 (worst case roughly 90 MB of base64 in memory), because the tests and smoke scripts assume it.
+
 ### `POST /publish`
 
 Request:
@@ -124,10 +126,10 @@ curl -s http://127.0.0.1:8080/peers
 
 ## Python client
 
-`client.py` wraps the API (standard library only, Python 3.9+):
+`smoke_client.py` wraps the API (standard library only, Python 3.9+):
 
 ```python
-from client import BridgeClient
+from smoke_client import BridgeClient
 
 c = BridgeClient("http://127.0.0.1:8080")
 c.on_message(lambda from_peer, data: print(from_peer, data))   # data is raw bytes

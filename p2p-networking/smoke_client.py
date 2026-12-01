@@ -159,7 +159,7 @@ class BridgeClient:
 
 if __name__ == "__main__":
     # Manual check against the docker cluster:
-    #   python client.py        -> listens on node2 (8081), publishes via node1 (8080)
+    #   python smoke_client.py  -> listens on node2 (8081), publishes via node1 (8080)
     import time
 
     logging.basicConfig(level=logging.INFO)
