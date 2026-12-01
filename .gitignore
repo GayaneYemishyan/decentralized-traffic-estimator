@@ -32,3 +32,9 @@ keys/
 .pytest_cache/
 .env
 
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.env
+videos/*.mp4
