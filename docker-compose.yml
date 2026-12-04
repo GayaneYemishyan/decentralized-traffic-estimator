@@ -24,6 +24,7 @@ x-node: &node
 services:
   go1:
     <<: *go
+    ports: ["127.0.0.1:9000:9000"]
     command: ["-key", "/keys/node1.key", "-port", "4001"]
   go2:
     <<: *go
@@ -38,8 +39,8 @@ services:
     <<: *node
     network_mode: "service:go1"
     depends_on: [go1]
-    environment: {<<: *node-env, SCENARIO: "${SCENARIO_1:-jam}"}
-    volumes: ["ledger1:/data"]
+    environment: {<<: *node-env, SCENARIO: "${SCENARIO_1:-jam}", METRICS_SOURCE: inbox, INBOX_DIR: /inbox}  # fed by uploaded videos
+    volumes: ["ledger1:/data", "inbox1:/inbox"]
   node2:
     <<: *node
     network_mode: "service:go2"
@@ -53,8 +54,27 @@ services:
     environment: {<<: *node-env, SCENARIO: "${SCENARIO_3:-jam}"}
     volumes: ["ledger3:/data"]
 
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    restart: unless-stopped
+    network_mode: "service:go1"
+    depends_on: [go1, node1]
+    volumes: ["ledger1:/data", "inbox1:/inbox"]
+    environment:
+      LEDGER_PATH: /data/ledger.db
+      ACTIONS_FILE: /data/actions.jsonl
+      BRIDGE_ADDR: "127.0.0.1:8080"
+      HOST: "0.0.0.0"
+      INBOX_DIR: /inbox
+      UPLOAD_DIR: /inbox/videos
+      INTERVAL: ${INTERVAL:-5}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+
 volumes:
   keys:
   ledger1:
   ledger2:
   ledger3:
+  inbox1:

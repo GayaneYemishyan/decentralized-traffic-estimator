@@ -341,7 +341,11 @@ def test_parse_envelope_only_raises_contract_errors(raw):
         s.parse_envelope(raw)
 
 
-@pytest.mark.parametrize("raw", [b"[" * 100000 + b"]" * 100000, b'{"a":' + b"9" * 5000 + b"}", None, 5])
+@pytest.mark.parametrize(
+    "raw",
+    [b"[" * 100000 + b"]" * 100000, b'{"a":' + b"9" * 5000 + b"}", None, 5],
+    ids=["deep_nesting", "huge_integer", "none", "int"],
+)
 def test_decode_json_only_raises_malformed(raw):
     with pytest.raises(s.MalformedMessageError):
         s.decode_json(raw)

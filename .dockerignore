@@ -6,3 +6,9 @@ videos/
 *.mp4
 keys/
 .env
+
+**/.venv
+.venv
+**/*.pt
+**/node_modules
+.demo/

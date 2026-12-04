@@ -573,7 +573,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = ServiceConfig(
             ledger_path=args.ledger, node_id=args.node_id,
             enforce_peer_identity=not args.no_peer_identity_check, startup_timeout_s=args.startup_timeout,
-            peer_max_age_s=args.peer_max_age, max_future_skew_s=args.max_future_skew_s,
+            peer_max_age_s=args.peer_max_age, max_future_skew_s=args.max_future_skew,
             peer_rate_per_s=args.peer_rate, global_rate_per_s=args.global_rate, trigger=trigger)
     except ValueError as exc:
         parser.error(str(exc))
