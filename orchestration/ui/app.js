@@ -6,6 +6,9 @@ const POLL_MS = 5000;
 const VIEWS = ["observe", "live", "network", "proof"];
 const STEPS = { observe: [0, 1], live: [2, 4], network: [3], proof: [5] };
 let last = null;
+let overview = [], labelById = {}, current = store("node") || "self";
+function store(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch { return null; } }
+function labelOf(key) { const n = overview.find((x) => x.key === key); return n ? n.label : "This node"; }
 
 function svg(tag, attrs, text) {
   const n = document.createElementNS(NS, tag);
@@ -53,13 +56,16 @@ function renderLive(s) {
   const reg = s.regional || s.local;
   const badge = $("live-badge");
   badge.textContent = sourceLabel(s.node.source);
-  $("obs-source").textContent = sourceLabel(s.node.source).toLowerCase() + " traffic";
 
   const alert = $("alert");
   alert.hidden = !s.alert.active;
   alert.textContent = s.alert.active ? "Alert: heavy congestion detected. Automatic action recorded." : "";
 
-  if (!reg) { $("level-word").textContent = "Waiting for data…"; return; }
+  if (!reg) {
+    $("level-word").textContent = "Waiting for data…";
+    $("level-detail").textContent = "No traffic data yet. On Observe you can upload a video, or replay a recent one.";
+    return;
+  }
   const [cls, word] = levelOf(reg.congestion_score);
   const lw = $("level-word");
   lw.textContent = word + " · " + pct(reg.congestion_score);
@@ -70,6 +76,8 @@ function renderLive(s) {
     ? "Combined from this node and " + n + " neighbour" + (n > 1 ? "s" : "") + "."
     : "This node alone (no fresh neighbour data).";
   $("vehicles").textContent = s.vehicles == null ? "–" : String(s.vehicles);
+  $("veh-note").textContent = reg.state === "congested" && s.vehicles != null && s.vehicles <= 1
+    ? "Few vehicles cross while the road is heavy: traffic is probably standing still." : "";
   $("sure").textContent = sureOf(reg.confidence);
   drawTrend(s.history, s.thresholds.enter_score);
 }
@@ -94,8 +102,8 @@ function drawTrend(h, thr) {
 
 // ---------------------------------------------------------------- Network
 function renderNetwork(s) {
-  const nodes = [{ name: "This node", short: s.node.short, self: true, online: true, heard: null, score: (s.local || {}).congestion_score },
-    ...s.peers.map((p, i) => ({ name: "Node " + (i + 2), short: p.short, online: p.online, heard: p.last_heard_s, score: p.score }))];
+  const nodes = [{ name: labelOf(current), short: s.node.short, self: true, online: true, heard: null, score: (s.local || {}).congestion_score },
+    ...s.peers.map((p, i) => ({ name: labelById[p.id] || "Unknown node", short: p.short, online: p.online, heard: p.last_heard_s, score: p.score }))];
   $("net-empty").hidden = s.peers.length > 0;
   const g = $("net"); g.replaceChildren();
   const cx = 300, cy = 135, r = 95, pos = nodes.map((_, i) => {
@@ -130,7 +138,7 @@ function renderNetwork(s) {
 async function verify() {
   const btn = $("verify"); btn.disabled = true;
   try {
-    const r = await (await fetch("/api/verify", { cache: "no-store" })).json();
+    const r = await (await fetch("/api/nodes/" + current + "/verify", { cache: "no-store" })).json();
     const ok = r.ok;
     $("proof-status").textContent = ok ? "✓ All records verified" : "✗ Tampering detected";
     $("proof-status").style.color = ok ? "var(--ok)" : "var(--bad)";
@@ -148,20 +156,51 @@ function renderTech(s) {
   rows.forEach(([k, v]) => { dl.append(html("dt", "", k), html("dd", "", String(v))); });
 }
 
+// ---------------------------------------------------------------- nodes
+const LEVEL = { free: "Flowing", moderate: "Building up", congested: "Heavy" };
+function renderNodes() {
+  labelById = {};
+  overview.forEach((n) => { if (n.id) labelById[n.id] = n.label; });
+  const box = $("nodes"); box.replaceChildren();
+  overview.forEach((n) => {
+    const b = html("button", "node-card" + (n.key === current ? " sel" : "") + (n.reachable ? "" : " down"));
+    b.type = "button"; b.setAttribute("aria-pressed", n.key === current ? "true" : "false");
+    b.append(html("strong", "", n.label),
+      html("span", "node-line", n.reachable ? (LEVEL[n.state] || "No data yet") + (n.score == null ? "" : " · " + pct(n.score)) : "Not reachable"),
+      html("span", "muted", n.reachable ? sourceLabel(n.source) + (n.alert ? " · Alert" : "") : "offline"));
+    b.addEventListener("click", () => {
+      current = n.key; store("node", current); renderNodes(); tick();
+      if (location.hash === "#proof") verify();
+    });
+    box.append(b);
+  });
+}
+
 // ---------------------------------------------------------------- loop
 async function tick() {
   const pill = $("online");
   try {
-    const res = await fetch("/api/status", { cache: "no-store" });
+    const res = await fetch("/api/overview", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    overview = (await res.json()).nodes;
+    if (!overview.some((n) => n.key === current)) current = "self";
+    const me = overview.find((n) => n.key === "self");
+    $("obs-label").textContent = me.label;
+    $("obs-source").textContent = sourceLabel(me.source).toLowerCase() + " traffic";
+    renderNodes();
+    pill.textContent = "System online"; pill.className = "pill on";
+  } catch { pill.textContent = "Node not reachable"; pill.className = "pill off"; return; }
+
+  const sel = overview.find((n) => n.key === current);
+  if (!sel.reachable) { $("stamp").textContent = sel.label + " is not reachable right now. The other nodes keep working."; return; }
+  try {
+    const res = await fetch(current === "self" ? "/api/status" : "/api/nodes/" + current + "/status", { cache: "no-store" });
     if (!res.ok) throw new Error(res.status);
     last = await res.json();
-    pill.textContent = "System online"; pill.className = "pill on";
     renderLive(last); renderNetwork(last); renderTech(last);
-    $("stamp").textContent = "Updated " + new Date().toLocaleTimeString()
+    $("stamp").textContent = sel.label + " · updated " + new Date().toLocaleTimeString()
       + (last.age_s != null && last.age_s > 15 ? " · no new traffic data for " + Math.round(last.age_s) + " s" : "");
-  } catch {
-    pill.textContent = "Node not reachable"; pill.className = "pill off";
-  }
+  } catch { $("stamp").textContent = sel.label + " could not be read."; }
 }
 window.addEventListener("hashchange", show);
 $("verify").addEventListener("click", verify);

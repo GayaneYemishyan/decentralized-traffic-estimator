@@ -100,3 +100,13 @@ progress { width: 100%; height: 12px; margin-top: .8rem; accent-color: var(--acc
 .legend-list li { display: flex; align-items: center; gap: .4rem; font-size: .9rem; }
 .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
 .job-btn { font: inherit; background: none; border: 0; color: var(--accent); padding: 0; margin: 0; cursor: pointer; text-decoration: underline; }
+
+/* ---- node switcher ---- */
+.nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .7rem; margin-bottom: 1.2rem; }
+.node-card { text-align: left; display: flex; flex-direction: column; gap: .15rem; background: var(--card); color: var(--text);
+             border: 1px solid var(--line); border-radius: 10px; padding: .7rem .9rem; margin: 0; font: inherit; cursor: pointer; }
+.node-card:hover { border-color: #cfc8ba; }
+.node-card.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.node-card.down { opacity: .65; }
+.node-line { font-weight: 600; }
+.node-card .muted { margin: 0; font-size: .8rem; }

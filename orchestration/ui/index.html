@@ -22,6 +22,7 @@
   </aside>
 
   <main>
+    <div id="nodes" class="nodes" role="group" aria-label="Choose a node"></div>
     <ol id="pipeline" class="pipeline" aria-label="How data flows">
       <li>Video</li><li>Detection</li><li>Metrics</li><li>Network</li><li>Alert</li><li>Record</li>
     </ol>
@@ -29,7 +30,7 @@
     <section id="view-observe" class="view" hidden>
       <h1>Observe</h1>
       <p class="lead">Each node watches its own road with a camera. Here a video plays the camera's role.</p>
-      <p class="muted src-line">This node currently runs on <strong id="obs-source">simulated traffic</strong>.</p>
+      <p class="muted src-line">Videos are analyzed on <strong id="obs-label">this node</strong>, which currently runs on <strong id="obs-source">simulated traffic</strong>.</p>
 
       <div id="obs-off" class="card" hidden>Video analysis is not switched on for this node.</div>
       <div id="obs-upload" class="card" hidden>
@@ -61,6 +62,7 @@
           <div><span class="muted">Vehicles counted</span><div id="c-total" class="big">0</div></div>
           <ul id="c-list" class="legend-list"></ul>
         </div>
+        <button id="obs-replay" type="button" hidden>Replay on this node</button>
         <p class="muted">The model finds vehicles in every frame and follows each one. A vehicle is counted once, when
           its centre dot crosses the line. Counts per interval become the traffic numbers on the
           <a href="#live">Live</a> screen.</p>
@@ -83,7 +85,8 @@
           <p id="level-detail" class="muted"></p>
         </div>
         <div class="card"><h2>Vehicles counted</h2><div id="vehicles" class="big">–</div>
-          <p class="muted">Vehicles that crossed the counting line in the last interval.</p></div>
+          <p class="muted">Vehicles that crossed the counting line in the last interval. Standing traffic does not cross it.</p>
+          <p id="veh-note" class="muted"></p></div>
         <div class="card"><h2>How sure we are</h2><div id="sure" class="big">–</div>
           <p class="muted">Lower when few lanes are watched or data is thin.</p></div>
       </div>

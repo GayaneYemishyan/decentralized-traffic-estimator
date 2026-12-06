@@ -43,7 +43,7 @@ services:
     <<: *node
     network_mode: "service:go1"
     depends_on: [go1]
-    environment: {<<: *node-env, SCENARIO: "${SCENARIO_1:-jam}", METRICS_SOURCE: inbox, INBOX_DIR: /inbox, OBSERVE_DIR: /observe, STATUS_UPLOAD: "1"}  # fed by uploaded videos
+    environment: {<<: *node-env, SCENARIO: "${SCENARIO_1:-jam}", METRICS_SOURCE: inbox, INBOX_DIR: /inbox, OBSERVE_DIR: /observe, STATUS_UPLOAD: "1", STATUS_LABEL: "Node 1", STATUS_NODES: "Node 2=http://go2:8090,Node 3=http://go3:8090"}  # fed by uploaded videos
     volumes: ["ledger1:/data", "inbox1:/inbox", "observe1:/observe"]
   node2:
     <<: *node
