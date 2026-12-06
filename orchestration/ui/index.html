@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Traffic Monitor</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">
+      <strong>Traffic Monitor</strong>
+      <span id="online" class="pill">Connecting…</span>
+    </div>
+    <nav id="nav" aria-label="Sections">
+      <a href="#observe" data-view="observe"><span class="num">01</span>Observe</a>
+      <a href="#live" data-view="live"><span class="num">02</span>Live</a>
+      <a href="#network" data-view="network"><span class="num">03</span>Network</a>
+      <a href="#proof" data-view="proof"><span class="num">04</span>Proof</a>
+    </nav>
+    <p class="side-note">This page only shows what the node is doing. It cannot change anything.</p>
+  </aside>
+
+  <main>
+    <ol id="pipeline" class="pipeline" aria-label="How data flows">
+      <li>Video</li><li>Detection</li><li>Metrics</li><li>Network</li><li>Alert</li><li>Record</li>
+    </ol>
+
+    <section id="view-observe" class="view" hidden>
+      <h1>Observe</h1>
+      <p class="lead">Each node watches its own road with a camera. Here a video plays the camera's role.</p>
+      <p class="muted src-line">This node currently runs on <strong id="obs-source">simulated traffic</strong>.</p>
+
+      <div id="obs-off" class="card" hidden>Video analysis is not switched on for this node.</div>
+      <div id="obs-upload" class="card" hidden>
+        <h2>1. Choose a traffic video</h2>
+        <label id="drop" class="drop" tabindex="0">
+          <input id="file" type="file" accept="video/mp4" hidden>
+          <strong>Drop a video here</strong> or click to choose
+          <span id="limits" class="muted"></span>
+        </label>
+        <progress id="obs-bar" max="100" value="0" hidden></progress>
+        <p id="obs-msg" class="muted" role="status"></p>
+        <h2>Recent videos</h2>
+        <ul id="obs-jobs" class="list"></ul>
+      </div>
+
+      <div id="obs-player" class="card" hidden>
+        <h2>2. What the camera sees</h2>
+        <div class="stage">
+          <video id="vid" controls playsinline muted preload="auto"></video>
+          <canvas id="ov" aria-hidden="true"></canvas>
+        </div>
+        <fieldset class="toggles"><legend class="sr">Overlay</legend>
+          <label><input type="checkbox" id="t-box" checked> Boxes</label>
+          <label><input type="checkbox" id="t-trail" checked> Trails</label>
+          <label><input type="checkbox" id="t-id"> IDs</label>
+          <label><input type="checkbox" id="t-road" checked> Road area</label>
+        </fieldset>
+        <div class="counts">
+          <div><span class="muted">Vehicles counted</span><div id="c-total" class="big">0</div></div>
+          <ul id="c-list" class="legend-list"></ul>
+        </div>
+        <p class="muted">The model finds vehicles in every frame and follows each one. A vehicle is counted once, when
+          its centre dot crosses the line. Counts per interval become the traffic numbers on the
+          <a href="#live">Live</a> screen.</p>
+      </div>
+    </section>
+
+    <section id="view-live" class="view" hidden>
+      <h1>Live traffic</h1>
+      <p class="lead">What this node sees, combined with what its neighbours report.</p>
+      <div id="alert" class="alert" role="status" hidden></div>
+      <div class="grid">
+        <div class="card hero">
+          <h2>Traffic level <span id="live-badge" class="badge"></span></h2>
+          <div id="level-word" class="level">–</div>
+          <div class="meter" aria-hidden="true">
+            <span class="band b1"></span><span class="band b2"></span><span class="band b3"></span>
+            <span id="marker" class="marker"></span>
+          </div>
+          <div class="meter-labels"><span>Flowing</span><span>Building up</span><span>Heavy</span></div>
+          <p id="level-detail" class="muted"></p>
+        </div>
+        <div class="card"><h2>Vehicles counted</h2><div id="vehicles" class="big">–</div>
+          <p class="muted">Vehicles that crossed the counting line in the last interval.</p></div>
+        <div class="card"><h2>How sure we are</h2><div id="sure" class="big">–</div>
+          <p class="muted">Lower when few lanes are watched or data is thin.</p></div>
+      </div>
+      <div class="card">
+        <h2>Trend</h2>
+        <svg id="trend" viewBox="0 0 600 200" role="img" aria-label="Congestion level over time"></svg>
+        <p class="muted legend"><span class="key k-reg"></span>Combined
+          <span class="key k-loc"></span>This node only
+          <span class="key k-thr"></span>Alert level</p>
+      </div>
+    </section>
+
+    <section id="view-network" class="view" hidden>
+      <h1>Network</h1>
+      <p class="lead">No central server: nodes share what they see directly with each other.</p>
+      <div class="card"><div id="net-empty" class="muted" hidden>Working on its own. No other nodes heard yet.</div>
+        <svg id="net" viewBox="0 0 600 260" role="img" aria-label="Nodes and connections"></svg></div>
+      <div class="card"><h2>Nodes</h2><ul id="peer-list" class="list"></ul></div>
+    </section>
+
+    <section id="view-proof" class="view" hidden>
+      <h1>Proof</h1>
+      <p class="lead">Every state and alert is written to a log that cannot be edited without being noticed.</p>
+      <div class="card">
+        <h2>Records</h2>
+        <div id="proof-status" class="big">–</div>
+        <p id="proof-detail" class="muted"></p>
+        <button id="verify" type="button">Verify now</button>
+      </div>
+      <details class="card"><summary>For engineers</summary>
+        <dl id="tech" class="tech"></dl>
+      </details>
+    </section>
+    <p id="stamp" class="stamp"></p>
+  </main>
+  <script src="/app.js"></script>
+  <script src="/observe.js"></script>
+</body>
+</html>

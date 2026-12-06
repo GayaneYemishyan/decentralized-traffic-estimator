@@ -14,7 +14,7 @@ COPY cv_module ./cv_module
 COPY orchestration ./orchestration
 COPY scripts ./scripts
 
-RUN useradd --system --uid 10001 app && mkdir /data && chown app /data \
+RUN useradd --system --uid 10001 app && mkdir /data /inbox /observe && chown app /data /inbox /observe \
     && chmod +x /app/orchestration/entrypoint.sh
 USER app
 VOLUME /data

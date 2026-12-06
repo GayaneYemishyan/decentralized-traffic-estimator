@@ -61,7 +61,8 @@ def analyze_video(
     image_size=960,
     show=False,
     config_path=None,
-    node_id="node-a"
+    node_id="node-a",
+    on_frame=None
 ):
 
     import cv2
@@ -227,6 +228,18 @@ def analyze_video(
 
             occupancy = calculate_occupancy(vehicles, roi)
             metrics.record_occupancy(occupancy)
+
+            if on_frame is not None:  # optional hook: what the dashboard overlay needs, per frame
+                on_frame({
+                    "frame": frame_count + dropped_frames,
+                    "t": frame_time,
+                    "vehicles": vehicles,
+                    "events": events,
+                    "fps": fps,
+                    "width": width,
+                    "height": height,
+                    "total_frames": total_frames
+                })
 
             frame_count += 1
 

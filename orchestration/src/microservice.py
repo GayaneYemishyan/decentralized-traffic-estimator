@@ -122,6 +122,11 @@ class PeerTable:
                      if (now - o.received_at).total_seconds() <= self._max_age_s]
         return sorted(fresh, key=lambda o: o.peer_id)
 
+    def all(self) -> list[PeerObservation]:
+        """Every known peer, fresh or not (status UI shows offline peers too)."""
+        with self._lock:
+            return sorted(self._items.values(), key=lambda o: o.peer_id)
+
     def prune(self, now: datetime, factor: float = 10.0) -> int:
         with self._lock:
             dead = [k for k, o in self._items.items()
@@ -267,6 +272,11 @@ class Microservice:
         self._stats: collections.Counter[str] = collections.Counter()
         self._stats_lock = threading.Lock()
         self._warned_node_id = False
+        self._status_lock = threading.Lock()
+        self._latest: dict[str, Any] = {}
+        self._history: collections.deque = collections.deque(maxlen=120)
+        self._recent_actions: collections.deque = collections.deque(maxlen=10)
+        self._alert_active = False
         self.node_id: str | None = None
         self.fatal: str | None = None
         mono = time.monotonic()
@@ -386,6 +396,7 @@ class Microservice:
         self._record("state", local, self.node_id, envelope["message_id"])  # record first, then broadcast
         published = self._publish(wire)
         regional, actions = self._regional_and_triggers(metrics, local, now)
+        self._remember(metrics, local, regional, actions, now)
         return TickResult(local, regional, actions, published)
 
     def _regional_and_triggers(self, metrics, local, now) -> tuple[dict[str, Any] | None, list[Action]]:
@@ -477,6 +488,72 @@ class Microservice:
         self._count("peer_accepted")
         return "accepted"
 
+    # ---- read-only status for the UI
+    def _remember(self, metrics, local, regional, actions, now) -> None:
+        vehicles = sum(lane["vehicle_count"] for lane in metrics["lanes"])
+        with self._status_lock:
+            self._latest = {
+                "local": local,
+                "regional": regional,
+                "vehicles": vehicles,
+                "source": metrics.get("source"),
+                "at": now,
+            }
+            self._history.append(
+                {
+                    "t": now.timestamp(),
+                    "local": local["congestion_score"],
+                    "regional": (regional or local)["congestion_score"],
+                }
+            )
+            for action in actions:
+                self._alert_active = action.kind == "congestion_alert"
+                self._recent_actions.append(
+                    {"kind": action.kind, "at": action.state_timestamp, "score": action.congestion_score}
+                )
+
+    def status_snapshot(self, ledger_info: Mapping[str, Any]) -> dict[str, Any]:
+        """Plain, JSON-safe picture of this node. Safe to call from another thread."""
+        now = self._clock()
+        with self._status_lock:
+            latest, history = dict(self._latest), list(self._history)
+            actions, alert = list(self._recent_actions), self._alert_active
+        peers = [
+            {
+                "id": observation.peer_id,
+                "short": observation.peer_id[-6:],
+                "score": observation.congestion_score,
+                "confidence": observation.confidence,
+                "last_heard_s": round((now - observation.received_at).total_seconds(), 1),
+                "online": (now - observation.received_at).total_seconds() <= self._cfg.peer_max_age_s,
+            }
+            for observation in self._peers.all()
+        ]
+        cfg = self._triggers.config
+        return {
+            "node": {
+                "id": self.node_id,
+                "short": (self.node_id or "")[-6:],
+                "source": latest.get("source"),
+            },
+            "age_s": round((now - latest["at"]).total_seconds(), 1) if latest else None,
+            "local": latest.get("local"),
+            "regional": latest.get("regional"),
+            "vehicles": latest.get("vehicles"),
+            "alert": {"active": alert},
+            "actions": actions,
+            "peers": peers,
+            "history": history,
+            "thresholds": {
+                "enter_score": cfg.enter_score,
+                "exit_score": cfg.exit_score,
+                "min_confidence": cfg.min_confidence,
+                "scope": cfg.scope,
+            },
+            "peer_max_age_s": self._cfg.peer_max_age_s,
+            "ledger": dict(ledger_info),
+        }
+
     # ---- housekeeping
     def _housekeeping(self) -> None:
         mono = time.monotonic()
@@ -556,6 +633,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cooldown", type=float, default=30.0)
     p.add_argument("--trigger-scope", choices=("local", "regional"), default=env("TRIGGER_SCOPE", "local"))
     p.add_argument("--actions-file", default=env("ACTIONS_FILE"), help="append actions as JSON lines")
+    p.add_argument("--status-port", type=int, default=int(env("STATUS_PORT", "0")),
+                   help="serve the read-only status UI on this port (0 = off)")
+    p.add_argument("--status-host", default=env("STATUS_HOST", "127.0.0.1"))
+    p.add_argument("--observe-dir", default=env("OBSERVE_DIR", ""),
+                   help="shared folder with the analyzer (video jobs); empty = Observe screen off")
+    p.add_argument("--allow-upload", action="store_true", default=env("STATUS_UPLOAD", "") == "1",
+                   help="accept video uploads from the UI (the only write path; keep on localhost)")
     p.add_argument("--log-level", default=env("LOG_LEVEL", "INFO"))
     return p
 
@@ -594,7 +678,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     with Ledger(config.ledger_path) as ledger:
         bridge = None if args.no_bridge else BridgeClient(args.bridge)
         service = Microservice(config, bridge=bridge, ledger=ledger, inference=inference, handlers=handlers)
-        return service.run(LineSource(sys.stdin.buffer), stop)
+        status = None
+        if args.status_port:
+            from .status_api import StatusServer
+            status = StatusServer(service, ledger, host=args.status_host, port=args.status_port,
+                                  observe_dir=args.observe_dir or None, allow_upload=args.allow_upload).start()
+        try:
+            return service.run(LineSource(sys.stdin.buffer), stop)
+        finally:
+            if status:
+                status.stop()
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
 #   down stop the cluster (add -v to also wipe identities and ledgers)
 # Tunables (env): SCENARIO_1..3 (free|rising|congested|jam), LANES, INTERVAL, TRIGGER_SCOPE
 set -euo pipefail
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
 cmd="${1:-up}"

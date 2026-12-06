@@ -47,3 +47,4 @@ __pycache__/
 .pytest_cache/
 *.db
 .demo/
+demo_out/

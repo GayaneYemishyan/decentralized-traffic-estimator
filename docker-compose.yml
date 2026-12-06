@@ -13,6 +13,8 @@ x-node-env: &node-env
   INTERVAL: ${INTERVAL:-5}
   TRIGGER_SCOPE: ${TRIGGER_SCOPE:-regional}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  STATUS_PORT: 8090
+  STATUS_HOST: 0.0.0.0        # inside the container; host side is bound to 127.0.0.1
 
 x-node: &node
   build:
@@ -24,14 +26,16 @@ x-node: &node
 services:
   go1:
     <<: *go
-    ports: ["127.0.0.1:9000:9000"]
+    ports: ["127.0.0.1:8090:8090"]
     command: ["-key", "/keys/node1.key", "-port", "4001"]
   go2:
     <<: *go
+    ports: ["127.0.0.1:8091:8090"]
     command: ["-key", "/keys/node2.key", "-port", "4001",
               "-bootstrap", "/dns4/go1/tcp/4001/p2p/${NODE1_ID:?run scripts/run_local_cluster.sh first}"]
   go3:
     <<: *go
+    ports: ["127.0.0.1:8092:8090"]
     command: ["-key", "/keys/node3.key", "-port", "4001",
               "-bootstrap", "/dns4/go1/tcp/4001/p2p/${NODE1_ID:?run scripts/run_local_cluster.sh first}"]
 
@@ -39,8 +43,8 @@ services:
     <<: *node
     network_mode: "service:go1"
     depends_on: [go1]
-    environment: {<<: *node-env, SCENARIO: "${SCENARIO_1:-jam}", METRICS_SOURCE: inbox, INBOX_DIR: /inbox}  # fed by uploaded videos
-    volumes: ["ledger1:/data", "inbox1:/inbox"]
+    environment: {<<: *node-env, SCENARIO: "${SCENARIO_1:-jam}", METRICS_SOURCE: inbox, INBOX_DIR: /inbox, OBSERVE_DIR: /observe, STATUS_UPLOAD: "1"}  # fed by uploaded videos
+    volumes: ["ledger1:/data", "inbox1:/inbox", "observe1:/observe"]
   node2:
     <<: *node
     network_mode: "service:go2"
@@ -54,23 +58,12 @@ services:
     environment: {<<: *node-env, SCENARIO: "${SCENARIO_3:-jam}"}
     volumes: ["ledger3:/data"]
 
-  dashboard:
+  analyzer:
     build:
       context: .
-      dockerfile: dashboard/Dockerfile
+      dockerfile: analyzer/Dockerfile
     restart: unless-stopped
-    network_mode: "service:go1"
-    depends_on: [go1, node1]
-    volumes: ["ledger1:/data", "inbox1:/inbox"]
-    environment:
-      LEDGER_PATH: /data/ledger.db
-      ACTIONS_FILE: /data/actions.jsonl
-      BRIDGE_ADDR: "127.0.0.1:8080"
-      HOST: "0.0.0.0"
-      INBOX_DIR: /inbox
-      UPLOAD_DIR: /inbox/videos
-      INTERVAL: ${INTERVAL:-5}
-      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+    volumes: ["observe1:/observe", "inbox1:/inbox"]
 
 volumes:
   keys:
@@ -78,3 +71,4 @@ volumes:
   ledger2:
   ledger3:
   inbox1:
+  observe1:
