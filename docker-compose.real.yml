@@ -1,0 +1,8 @@
+services:
+  node1:
+    environment:
+      METRICS_SOURCE: file
+      METRICS_FILE: /metrics.ndjson
+      INTERVAL: "2"
+    volumes:
+      - ./metrics.ndjson:/metrics.ndjson:ro

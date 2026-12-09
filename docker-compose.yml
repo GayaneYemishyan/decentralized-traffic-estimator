@@ -1,0 +1,74 @@
+name: traffic-estimator
+
+x-go: &go
+  build: ./p2p-networking
+  restart: unless-stopped
+  volumes: ["keys:/keys"]
+
+x-node-env: &node-env
+  BRIDGE_ADDR: 127.0.0.1:8080          # same network namespace as the Go container
+  LEDGER_PATH: /data/ledger.db
+  ACTIONS_FILE: /data/actions.jsonl
+  LANES: ${LANES:-4}
+  INTERVAL: ${INTERVAL:-5}
+  TRIGGER_SCOPE: ${TRIGGER_SCOPE:-regional}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  STATUS_PORT: 8090
+  STATUS_HOST: 0.0.0.0        # inside the container; host side is bound to 127.0.0.1
+
+x-node: &node
+  build:
+    context: .
+    dockerfile: orchestration/Dockerfile
+  init: true
+  restart: on-failure                  # exit 2 (bridge late) and 3 (peer_id changed) both recover by restart
+
+services:
+  go1:
+    <<: *go
+    ports: ["127.0.0.1:8090:8090"]
+    command: ["-key", "/keys/node1.key", "-port", "4001"]
+  go2:
+    <<: *go
+    ports: ["127.0.0.1:8091:8090"]
+    command: ["-key", "/keys/node2.key", "-port", "4001",
+              "-bootstrap", "/dns4/go1/tcp/4001/p2p/${NODE1_ID:?run scripts/run_local_cluster.sh first}"]
+  go3:
+    <<: *go
+    ports: ["127.0.0.1:8092:8090"]
+    command: ["-key", "/keys/node3.key", "-port", "4001",
+              "-bootstrap", "/dns4/go1/tcp/4001/p2p/${NODE1_ID:?run scripts/run_local_cluster.sh first}"]
+
+  node1:
+    <<: *node
+    network_mode: "service:go1"
+    depends_on: [go1]
+    environment: {<<: *node-env, SCENARIO: "${SCENARIO_1:-jam}", METRICS_SOURCE: inbox, INBOX_DIR: /inbox, OBSERVE_DIR: /observe, STATUS_UPLOAD: "1", STATUS_LABEL: "Node 1", STATUS_NODES: "Node 2=http://go2:8090,Node 3=http://go3:8090"}  # fed by uploaded videos
+    volumes: ["ledger1:/data", "inbox1:/inbox", "observe1:/observe"]
+  node2:
+    <<: *node
+    network_mode: "service:go2"
+    depends_on: [go2]
+    environment: {<<: *node-env, SCENARIO: "${SCENARIO_2:-jam}"}
+    volumes: ["ledger2:/data"]
+  node3:
+    <<: *node
+    network_mode: "service:go3"
+    depends_on: [go3]
+    environment: {<<: *node-env, SCENARIO: "${SCENARIO_3:-jam}"}
+    volumes: ["ledger3:/data"]
+
+  analyzer:
+    build:
+      context: .
+      dockerfile: analyzer/Dockerfile
+    restart: unless-stopped
+    volumes: ["observe1:/observe", "inbox1:/inbox"]
+
+volumes:
+  keys:
+  ledger1:
+  ledger2:
+  ledger3:
+  inbox1:
+  observe1:

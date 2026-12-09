@@ -1,0 +1,14 @@
+.git
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+videos/
+*.mp4
+keys/
+.env
+
+**/.venv
+.venv
+**/*.pt
+**/node_modules
+.demo/

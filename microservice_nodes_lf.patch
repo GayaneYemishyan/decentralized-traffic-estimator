@@ -1,0 +1,24 @@
+--- a/orchestration/src/microservice.py
++++ b/orchestration/src/microservice.py
+@@ -603,6 +603,9 @@
+     p.add_argument("--status-port", type=int, default=int(env("STATUS_PORT", "0")),
+                    help="serve the read-only status UI on this port (0 = off)")
+     p.add_argument("--status-host", default=env("STATUS_HOST", "127.0.0.1"))
++    p.add_argument("--label", default=env("STATUS_LABEL", "This node"), help="name shown for this node in the UI")
++    p.add_argument("--nodes", default=env("STATUS_NODES", ""),
++                   help="other nodes' status URLs for the UI, e.g. 'Node 2=http://go2:8090,Node 3=http://go3:8090'")
+     p.add_argument("--observe-dir", default=env("OBSERVE_DIR", ""),
+                    help="shared folder with the analyzer (video jobs); empty = Observe screen off")
+     p.add_argument("--allow-upload", action="store_true", default=env("STATUS_UPLOAD", "") == "1",
+@@ -649,7 +652,10 @@
+         if args.status_port:
+             from .status_api import StatusServer
+             status = StatusServer(service, ledger, host=args.status_host, port=args.status_port,
+-                                  observe_dir=args.observe_dir or None, allow_upload=args.allow_upload).start()
++                                  observe_dir=args.observe_dir or None, allow_upload=args.allow_upload,
++                                  label=args.label,
++                                  nodes=[tuple(x.strip() for x in item.split("=", 1))
++                                         for item in args.nodes.split(",") if "=" in item]).start()
+         try:
+             return service.run(LineSource(sys.stdin.buffer), stop)
+         finally:

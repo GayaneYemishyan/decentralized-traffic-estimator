@@ -1,0 +1,20 @@
+--- microservice.py
++++ microservice.py
+@@ -492,7 +492,9 @@
+     def _remember(self, metrics, local, regional, actions, now) -> None:
+         vehicles = sum(lane["vehicle_count"] for lane in metrics["lanes"])
+         with self._status_lock:
++            lanes = metrics["lanes"]
+             self._latest = {"local": local, "regional": regional, "vehicles": vehicles,
++                            "occupancy": sum(l["avg_occupancy"] for l in lanes) / len(lanes),
+                             "source": metrics.get("source"), "at": now}
+             self._history.append({"t": now.timestamp(), "local": local["congestion_score"],
+                                   "regional": (regional or local)["congestion_score"]})
+@@ -515,6 +517,7 @@
+             "node": {"id": self.node_id, "short": (self.node_id or "")[-6:], "source": latest.get("source")},
+             "age_s": round((now - latest["at"]).total_seconds(), 1) if latest else None,
+             "local": latest.get("local"), "regional": latest.get("regional"), "vehicles": latest.get("vehicles"),
++            "occupancy": latest.get("occupancy"),
+             "alert": {"active": alert}, "actions": actions, "peers": peers, "history": history,
+             "thresholds": {"enter_score": cfg.enter_score, "exit_score": cfg.exit_score,
+                            "min_confidence": cfg.min_confidence, "scope": cfg.scope},
