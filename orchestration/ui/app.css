@@ -110,3 +110,31 @@ progress { width: 100%; height: 12px; margin-top: .8rem; accent-color: var(--acc
 .node-card.down { opacity: .65; }
 .node-line { font-weight: 600; }
 .node-card .muted { margin: 0; font-size: .8rem; }
+
+/* ---- records, bars, alerts, tour, pulse ---- */
+.occ { font-weight: 600; margin: .3rem 0 0; }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.records { list-style: none; padding: 0; margin: 0; }
+.rec { display: grid; grid-template-columns: 3.2rem 1fr auto; gap: .8rem; align-items: baseline; padding: .55rem .6rem;
+       border-top: 1px solid var(--line); font-size: .9rem; border-radius: 6px; }
+.rec:first-child { border-top: 0; }
+.rec-seq { color: var(--muted); font-variant-numeric: tabular-nums; }
+.rec-hash { font-family: ui-monospace, Consolas, monospace; font-size: .78rem; color: var(--muted); }
+.rec.bad { background: var(--bad-soft); color: #7d2a24; font-weight: 600; }
+.bars { display: flex; flex-direction: column; gap: .55rem; }
+.bar-row { display: grid; grid-template-columns: 6rem 1fr 3rem; gap: .8rem; align-items: center; }
+.bar-label { font-size: .9rem; } .bar-val { font-variant-numeric: tabular-nums; text-align: right; font-size: .9rem; }
+.bar-track { height: 14px; background: #eeeae1; border-radius: 7px; overflow: hidden; }
+.bar-fill { height: 100%; background: #8a9a98; border-radius: 7px; transition: width .6s ease; }
+.bar-fill.region { background: var(--accent); }
+.bar-fill.unused { opacity: .4; }
+.pipeline li.pulse { animation: pulse 1.4s ease-in-out infinite; border-color: var(--accent); color: var(--accent); }
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(31,95,91,0); } 50% { box-shadow: 0 0 0 5px rgba(31,95,91,.18); } }
+@media (prefers-reduced-motion: reduce) { .pipeline li.pulse { animation: none; } .bar-fill, .marker { transition: none; } }
+.tour-btn { margin: 1.4rem 0 0; width: 100%; }
+.tour { position: fixed; right: 1.2rem; bottom: 1.2rem; width: min(380px, calc(100vw - 2.4rem)); background: var(--card);
+        border: 2px solid var(--accent); border-radius: 12px; padding: 1rem 1.2rem; z-index: 5; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+.tour h2 { color: var(--text); font-size: 1.15rem; margin: .1rem 0 .4rem; } .tour p { margin: 0 0 .6rem; }
+.tour-nav { display: flex; gap: .5rem; } .tour-nav button { margin: 0; padding: .5rem 1rem; }
+button.ghost { background: none; color: var(--accent); }
+.tour[hidden] { display: none; }

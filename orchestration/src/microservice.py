@@ -496,6 +496,7 @@ class Microservice:
                 "local": local,
                 "regional": regional,
                 "vehicles": vehicles,
+                "occupancy": sum(lane["avg_occupancy"] for lane in metrics["lanes"]) / len(metrics["lanes"]),
                 "source": metrics.get("source"),
                 "at": now,
             }
@@ -540,6 +541,7 @@ class Microservice:
             "local": latest.get("local"),
             "regional": latest.get("regional"),
             "vehicles": latest.get("vehicles"),
+            "occupancy": latest.get("occupancy"),
             "alert": {"active": alert},
             "actions": actions,
             "peers": peers,

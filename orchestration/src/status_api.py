@@ -7,8 +7,9 @@ Observe (only with observe_dir): GET /api/observe, /api/jobs, /api/jobs/<id>, /a
 /media/<id>.mp4 (Range supported).
 Nodes (only with `nodes`): GET /api/overview, /api/nodes, /api/nodes/<self|p1|p2..>/status|verify. This node reads the
 other nodes' own read-only status endpoints server-side (addresses come from configuration, never from the URL),
-so one page can show every node without cross-origin requests. POST /api/upload exists only with allow_upload=True (STATUS_UPLOAD=1):
-the one write path. It stores one video under a random name, never the user's filename.
+so one page can show every node without cross-origin requests. POST /api/upload and POST /api/jobs/<id>/replay exist only with allow_upload=True (STATUS_UPLOAD=1): the
+write paths. Upload stores one video under a random name, never the user's filename. Replay copies the numbers
+of an already analyzed video into the node's inbox again, so a demo can be repeated without re-analyzing.
 
 Everything else is read-only: other methods get 405, UI files come from a fixed whitelist, job ids must
 match 12 hex characters before they touch a path, and the ledger is only read.
@@ -20,6 +21,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 import urllib.request
@@ -39,6 +41,7 @@ _STATIC = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/observe.js": ("observe.js", "application/javascript; charset=utf-8"),
+    "/tour.js": ("tour.js", "application/javascript; charset=utf-8"),
 }
 _HEADERS = {
     "Cache-Control": "no-store",
@@ -54,7 +57,8 @@ class StatusServer:
     def __init__(self, service, ledger, *, host: str = "127.0.0.1", port: int = 8090,
                  ui_dir: str | Path | None = None, observe_dir: str | Path | None = None,
                  allow_upload: bool = False, max_upload_mb: int = 80, max_seconds: int = 60,
-                 label: str = "This node", nodes=()) -> None:
+                 label: str = "This node", nodes=(), inbox_dir: str | Path | None = None) -> None:
+        self._inbox = Path(inbox_dir) if inbox_dir else None
         self._service, self._ledger = service, ledger
         self._label = label
         self._nodes = {f"p{i}": (lab, url.rstrip("/")) for i, (lab, url) in enumerate(nodes, 1) if i < 10}
@@ -109,6 +113,8 @@ class StatusServer:
                         name, ctype = _STATIC[path]
                         return self._send(200, (outer._ui / name).read_bytes(), ctype)
                     self._json(404, {"error": "not found"})
+                except (BrokenPipeError, ConnectionResetError):
+                    return  # the browser cancelled (video seeking does this all the time)
                 except Exception:  # never leak internals to the page
                     log.exception("status request failed: %s", path)
                     self._json(500, {"error": "internal error"})
@@ -117,9 +123,13 @@ class StatusServer:
                 self._json(405, {"error": "read-only"})
 
             def do_POST(self) -> None:
-                if self.path.split("?", 1)[0] == "/api/upload" and outer._allow_upload:
+                path = self.path.split("?", 1)[0]
+                replay = re.fullmatch(r"/api/jobs/([0-9a-f]{12})/replay", path)
+                if (path == "/api/upload" or replay) and outer._allow_upload:
                     try:
-                        return outer._upload(self)
+                        return outer._upload(self) if path == "/api/upload" else outer._replay(self, replay.group(1))
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
                     except Exception:
                         log.exception("upload failed")
                         return self._json(500, {"error": "internal error"})
@@ -163,18 +173,20 @@ class StatusServer:
     def _summary(key: str, label: str, st) -> dict:
         """Small, type-checked summary. Remote data is untrusted: every field is validated."""
         down = {"key": key, "label": label, "reachable": False, "id": "", "short": "", "source": None,
-                "state": None, "score": None, "alert": False, "age_s": None}
+                "state": None, "score": None, "local_score": None, "alert": False, "age_s": None}
         try:
             reg = st.get("regional") or st.get("local") or {}
             score = reg.get("congestion_score")
             state = reg.get("state")
             source = st["node"].get("source")
             age = st.get("age_s")
+            loc = (st.get("local") or {}).get("congestion_score")
             return {"key": key, "label": label, "reachable": True,
                     "id": str(st["node"]["id"])[:80], "short": str(st["node"].get("short", ""))[:8],
                     "source": source if source in ("synthetic", "replay", "live") else None,
                     "state": state if state in ("free", "moderate", "congested") else None,
                     "score": float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else None,
+                    "local_score": float(loc) if isinstance(loc, (int, float)) and not isinstance(loc, bool) else None,
                     "alert": st["alert"].get("active") is True,
                     "age_s": float(age) if isinstance(age, (int, float)) and not isinstance(age, bool) else None}
         except (AttributeError, KeyError, TypeError, ValueError):
@@ -246,7 +258,7 @@ class StatusServer:
     def _observe_get(self, h, path: str) -> bool:
         """Serve an observe route; False when the path is not one."""
         if path == "/api/observe":
-            h._json(200, {"upload": self._allow_upload, "max_mb": self._max_bytes >> 20,
+            h._json(200, {"upload": self._allow_upload, "replay": self._allow_upload and self._inbox is not None, "max_mb": self._max_bytes >> 20,
                           "max_seconds": self._max_seconds})
         elif path == "/api/jobs":
             h._json(200, {"jobs": self._jobs()})
@@ -308,6 +320,22 @@ class StatusServer:
                 h.wfile.write(chunk)
                 left -= len(chunk)
 
+    def _replay(self, h, jid: str) -> None:
+        """Feed the stored numbers of a finished job into this node again (the feeder moved them to done/)."""
+        if self._inbox is None:
+            return h._json(404, {"error": "replay is not available"})
+        st = self._status(jid)
+        src = self._inbox / "done" / f"{jid}.ndjson"
+        if not st or st.get("state") != "done" or not src.is_file():
+            return h._json(404, {"error": "The numbers of this video are no longer stored. Please upload it again."})
+        with self._lock:
+            if any(self._inbox.glob("*.ndjson")):
+                return h._json(409, {"error": "This node is still replaying a video. Please wait."})
+            tmp = self._inbox / f"{jid}.ndjson.tmp"  # not *.ndjson: the feeder ignores it until the rename
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, self._inbox / f"{jid}.ndjson")
+        h._json(200, {"ok": True})
+
     def _upload(self, h) -> None:
         length = h.headers.get("Content-Length", "")
         if not length.isdigit():
@@ -347,7 +375,28 @@ class StatusServer:
 
     def _ledger_info(self) -> dict:
         seq, head = self._ledger.head()
-        return {"entries": self._ledger.count(), "head_seq": seq, "head_hash": head}
+        return {"entries": self._ledger.count(), "head_seq": seq, "head_hash": head, "recent": self._recent(seq)}
+
+    def _recent(self, head_seq: int, n: int = 10) -> list[dict]:
+        """The last few ledger entries in plain form (for the Proof screen). Read-only."""
+        rows = []
+        try:
+            for seq in range(max(1, head_seq - n + 1), head_seq + 1):
+                e = self._ledger.get(seq)
+                if e is None:
+                    continue
+                p = e.payload
+                row = {"seq": e.seq, "ts": e.ts, "kind": e.entry_type, "node": str(e.origin_node_id)[-6:],
+                       "hash": e.entry_hash[:8], "prev": e.prev_hash[:8], "score": p.get("congestion_score")}
+                if e.entry_type == "state":
+                    row.update(scope=p.get("scope"), state=p.get("state"))
+                else:
+                    row.update(action=p.get("kind"))
+                rows.append(row)
+        except Exception:
+            log.exception("could not read recent ledger entries")
+            return []
+        return rows
 
     def _verify(self) -> dict:
         with self._verify_lock:

@@ -18,6 +18,7 @@
       <a href="#network" data-view="network"><span class="num">03</span>Network</a>
       <a href="#proof" data-view="proof"><span class="num">04</span>Proof</a>
     </nav>
+    <button id="tour-btn" class="tour-btn" type="button">Start demo tour</button>
     <p class="side-note">This page only shows what the node is doing. It cannot change anything.</p>
   </aside>
 
@@ -85,10 +86,20 @@
           <p id="level-detail" class="muted"></p>
         </div>
         <div class="card"><h2>Vehicles counted</h2><div id="vehicles" class="big">–</div>
+          <p id="occ" class="occ"></p>
           <p class="muted">Vehicles that crossed the counting line in the last interval. Standing traffic does not cross it.</p>
           <p id="veh-note" class="muted"></p></div>
         <div class="card"><h2>How sure we are</h2><div id="sure" class="big">–</div>
           <p class="muted">Lower when few lanes are watched or data is thin.</p></div>
+      </div>
+      <div class="card">
+        <h2>How the region is formed</h2>
+        <div id="region" class="bars"></div>
+        <p id="region-note" class="muted"></p>
+      </div>
+      <div class="card">
+        <h2>Alerts</h2>
+        <ul id="alert-list" class="list"></ul>
       </div>
       <div class="card">
         <h2>Trend</h2>
@@ -116,13 +127,30 @@
         <p id="proof-detail" class="muted"></p>
         <button id="verify" type="button">Verify now</button>
       </div>
+      <div class="card">
+        <h2>Latest records</h2>
+        <ol id="records" class="records"></ol>
+        <p class="muted">Each record carries a short fingerprint of the one before it (left), plus its own (right).
+          Change any record and the chain no longer matches.</p>
+      </div>
       <details class="card"><summary>For engineers</summary>
         <dl id="tech" class="tech"></dl>
       </details>
     </section>
     <p id="stamp" class="stamp"></p>
+    <div id="tour" class="tour" role="dialog" aria-labelledby="tour-title" hidden>
+      <p id="tour-step" class="muted"></p>
+      <h2 id="tour-title"></h2>
+      <p id="tour-text"></p>
+      <div class="tour-nav">
+        <button id="tour-prev" type="button">Back</button>
+        <button id="tour-next" type="button">Next</button>
+        <button id="tour-close" type="button" class="ghost">Close</button>
+      </div>
+    </div>
   </main>
   <script src="/app.js"></script>
   <script src="/observe.js"></script>
+  <script src="/tour.js"></script>
 </body>
 </html>

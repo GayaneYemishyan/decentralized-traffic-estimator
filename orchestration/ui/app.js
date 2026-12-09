@@ -76,10 +76,41 @@ function renderLive(s) {
     ? "Combined from this node and " + n + " neighbour" + (n > 1 ? "s" : "") + "."
     : "This node alone (no fresh neighbour data).";
   $("vehicles").textContent = s.vehicles == null ? "–" : String(s.vehicles);
+  $("occ").textContent = s.occupancy == null ? "" : "Road area filled: " + pct(s.occupancy);
   $("veh-note").textContent = reg.state === "congested" && s.vehicles != null && s.vehicles <= 1
     ? "Few vehicles cross while the road is heavy: traffic is probably standing still." : "";
   $("sure").textContent = sureOf(reg.confidence);
   drawTrend(s.history, s.thresholds.enter_score);
+  renderRegion(s); renderAlerts(s);
+}
+const fmtTime = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString(); };
+function renderAlerts(s) {
+  const ul = $("alert-list"); ul.replaceChildren();
+  const acts = (s.actions || []).slice().reverse();
+  if (!acts.length) { ul.append(html("li", "muted", "No alerts so far.")); return; }
+  acts.forEach((a) => {
+    const raised = a.kind === "congestion_alert", li = html("li");
+    li.append(html("span", "chip " + (raised ? "bad" : "on"), raised ? "Alert raised" : "Alert cleared"),
+      html("span", "muted", fmtTime(a.at) + " · level " + pct(a.score)));
+    ul.append(li);
+  });
+}
+function renderRegion(s) {
+  const box = $("region"); box.replaceChildren();
+  if (!s.regional) { $("region-note").textContent = "Waiting for data…"; return; }
+  const used = new Set(s.regional.contributing_peers || []);
+  const rows = overview.filter((n) => n.reachable && n.local_score != null)
+    .map((n) => ({ label: n.label, v: n.local_score, unused: !(n.key === current || used.has(n.id)) }));
+  rows.push({ label: "Region", v: s.regional.congestion_score, region: true });
+  rows.forEach((r) => {
+    const row = html("div", "bar-row"), track = html("div", "bar-track");
+    const fill = html("div", "bar-fill" + (r.region ? " region" : "") + (r.unused ? " unused" : ""));
+    fill.style.width = pct(clamp01(r.v)); track.append(fill);
+    row.append(html("span", "bar-label", r.label), track, html("span", "bar-val", pct(r.v)));
+    box.append(row);
+  });
+  $("region-note").textContent = "The region blends this node with the neighbours it heard in the last "
+    + (s.peer_max_age_s || 30) + " s, weighting each by how sure it is.";
 }
 function drawTrend(h, thr) {
   const g = $("trend"); g.replaceChildren();
@@ -116,6 +147,14 @@ function renderNetwork(s) {
     g.appendChild(svg("line", { x1: pos[i][0], y1: pos[i][1], x2: pos[j][0], y2: pos[j][1],
       stroke: live ? "#1f5f5b" : "#d6d1c6", "stroke-width": live ? 2.5 : 1.5, "stroke-dasharray": live ? "" : "4 4" }));
   }));
+  const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!calm) nodes.forEach((n, i) => {      // a dot travels from each neighbour we heard recently to this node
+    if (i === 0 || !n.online || n.heard == null || n.heard > 7) return;
+    const dot = svg("circle", { r: 5, fill: "#1f5f5b" });
+    dot.appendChild(svg("animateMotion", { dur: "1.3s", repeatCount: "indefinite",
+      path: "M" + pos[i][0] + " " + pos[i][1] + " L" + pos[0][0] + " " + pos[0][1] }));
+    g.appendChild(dot);
+  });
   nodes.forEach((n, i) => {
     const [px, py] = pos[i];
     g.appendChild(svg("circle", { cx: px, cy: py, r: 30, fill: n.online ? "#e3efed" : "#eceae5", stroke: n.online ? "#1f5f5b" : "#b9b4a8", "stroke-width": 2 }));
@@ -135,11 +174,28 @@ function renderNetwork(s) {
 }
 
 // ---------------------------------------------------------------- Proof
+let lastVerify = null;
+function renderRecords(s) {
+  const ol = $("records"); ol.replaceChildren();
+  const rows = ((s.ledger && s.ledger.recent) || []).slice().reverse();
+  if (!rows.length) { ol.append(html("li", "muted", "No records yet.")); return; }
+  rows.forEach((r) => {
+    const bad = lastVerify && !lastVerify.ok && r.seq === lastVerify.bad_seq;
+    const li = html("li", bad ? "rec bad" : "rec");
+    const what = r.kind === "action"
+      ? "…" + r.node + (r.action === "congestion_alert" ? " raised an alert" : " cleared the alert") + " at " + pct(r.score)
+      : "…" + r.node + " reported " + (LEVEL[r.state] || "?") + " (" + pct(r.score) + ", " + r.scope + ")";
+    li.append(html("span", "rec-seq", "#" + r.seq), html("span", "rec-text", fmtTime(r.ts) + " · " + what),
+      html("span", "rec-hash", r.prev + " → " + r.hash));
+    ol.append(li);
+  });
+}
 async function verify() {
   const btn = $("verify"); btn.disabled = true;
   try {
     const r = await (await fetch("/api/nodes/" + current + "/verify", { cache: "no-store" })).json();
     const ok = r.ok;
+    lastVerify = r; if (last) renderRecords(last);
     $("proof-status").textContent = ok ? "✓ All records verified" : "✗ Tampering detected";
     $("proof-status").style.color = ok ? "var(--ok)" : "var(--bad)";
     $("proof-detail").textContent = ok
@@ -169,7 +225,7 @@ function renderNodes() {
       html("span", "node-line", n.reachable ? (LEVEL[n.state] || "No data yet") + (n.score == null ? "" : " · " + pct(n.score)) : "Not reachable"),
       html("span", "muted", n.reachable ? sourceLabel(n.source) + (n.alert ? " · Alert" : "") : "offline"));
     b.addEventListener("click", () => {
-      current = n.key; store("node", current); renderNodes(); tick();
+      current = n.key; store("node", current); lastVerify = null; renderNodes(); tick();
       if (location.hash === "#proof") verify();
     });
     box.append(b);
@@ -197,7 +253,9 @@ async function tick() {
     const res = await fetch(current === "self" ? "/api/status" : "/api/nodes/" + current + "/status", { cache: "no-store" });
     if (!res.ok) throw new Error(res.status);
     last = await res.json();
-    renderLive(last); renderNetwork(last); renderTech(last);
+    renderLive(last); renderNetwork(last); renderTech(last); renderRecords(last);
+    const hot = last.peers.some((p) => p.online && p.last_heard_s < 7);   // the "Network" step of the strip pulses on traffic
+    document.querySelectorAll("#pipeline li")[3].classList.toggle("pulse", hot);
     $("stamp").textContent = sel.label + " · updated " + new Date().toLocaleTimeString()
       + (last.age_s != null && last.age_s > 15 ? " · no new traffic data for " + Math.round(last.age_s) + " s" : "");
   } catch { $("stamp").textContent = sel.label + " could not be read."; }
